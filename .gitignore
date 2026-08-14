@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+.venv*/
+
+# Env
+.env
+
+# Databases (seed data committed deliberately — see MIGRATION_PLAN.md's
+# storage decision: no Render Persistent Disk, so the repo ships the seed
+# data as its own backup. Writes since the last commit — refreshed
+# assessments, chat history — are expected to reset on redeploy.)
+data/*.db
+!data/helio.db
+data/*.db-shm
+data/*.db-wal
+data/*.bak*
+
+# kb/intel/*.md and kb/reports/*.md are committed deliberately too —
+# app.services.chat_tools::search_kb reads these files directly off disk by
+# the filename stored in the kb_docs DB table, so a fresh checkout needs
+# them present, not regenerated.
+
+# Generated runtime outputs not required for the app to run (report download
+# reads from the DB's markdown column, not this dir — see app/routers/reports.py)
+reports/
+
+# Misc
+*.log
+.DS_Store
+.pytest_cache/

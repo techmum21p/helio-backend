@@ -1,0 +1,54 @@
+"""
+Config for the live FastAPI service — ported from the original helio repo's
+config.py (see MIGRATION_PLAN.md §1).
+
+Deliberately narrower than the source config.py: this app is a thin read/query
+layer over data/helio.db + the chatbot, not the LangGraph pipeline, so we don't
+carry over paths/keys that only the offline pipeline needs:
+- DATA_RAW / DATA_PROCESSED (agents/geocoder.py cache — offline/geocoding only)
+- SESSIONS_DIR (agents/session_store.py — not imported by any ported module)
+- LOCATION_DB / ph_locations.db (agents/location_db.py is dead code — grepped
+  the source repo, only tests/ and scripts/ reference it; config.py's own
+  comment says helio.db already replaced it for structured data)
+- GEE_PROJECT_ID, TAVILY_API_KEY, GOOGLE_PLACES_API_KEY (only used by the
+  offline geo_scoring compute path / web_intel.py — never called live, and
+  we must never make live Places/Tavily calls per the hard cost constraint)
+"""
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# LLM (Xiaomi MiMo via Anthropic-compatible gateway)
+XIAOMI_API_KEY = os.getenv("XIAOMI_TOKEN_PLAN_KEY")
+XIAOMI_BASE_URL = "https://token-plan-sgp.xiaomimimo.com/anthropic"
+
+# Paths — backend/ is the app root (one level up from this file's app/ package)
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
+KB_DIR = BACKEND_ROOT / "kb"
+KB_REPORTS = KB_DIR / "reports"
+KB_INTEL = KB_DIR / "intel"
+REPORTS_DIR = BACKEND_ROOT / "reports"
+HELIO_DB = BACKEND_ROOT / "data" / "helio.db"
+
+# Create dirs if missing (mirrors source config.py; HELIO_DB's parent must
+# already exist since it's committed seed data, not created fresh)
+for d in [KB_REPORTS, KB_INTEL, REPORTS_DIR]:
+    d.mkdir(parents=True, exist_ok=True)
+
+# Model config
+REPORT_MODEL = os.getenv("REPORT_MODEL", "mimo-v2.5")
+CHATBOT_MODEL = os.getenv("CHATBOT_MODEL", "mimo-v2.5")
+
+# Scoring weights (must sum to 1.0)
+WEIGHTS = {
+    "solar":      0.35,
+    "income":     0.45,
+    "population": 0.20,
+}
+
+# Final score blend weights
+FINAL_GEO_WEIGHT = 0.70
+FINAL_WEB_WEIGHT = 0.30

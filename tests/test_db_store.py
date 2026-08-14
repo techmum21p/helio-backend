@@ -1,0 +1,236 @@
+"""
+Ported/trimmed from ../../../helio/tests/test_db_store.py (fixture style kept
+identical — monkeypatch config.HELIO_DB to a temp DB, reload app.db.store so
+_create_schema()/_migrate() run against it). Full coverage lives in the
+source repo; this subset exercises the staleness-aware read paths the live
+API actually depends on (get_latest_scored_municipalities, get_score_breakdown,
+get_latest_report_for_province, kb_docs) plus basic write paths.
+"""
+import sqlite3
+
+import pytest
+
+from app import config
+
+SCHEMA_SQL = """
+CREATE TABLE municipalities (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, province TEXT NOT NULL,
+    region TEXT NOT NULL, lat REAL, lon REAL, area_km2 REAL,
+    population INTEGER, income_class TEXT
+);
+CREATE TABLE geo_scores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    municipality_id INTEGER NOT NULL UNIQUE,
+    solar_irradiance REAL, solar_norm REAL, income_score REAL,
+    pop_density REAL, pop_density_norm REAL, geo_score REAL,
+    computed_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE runs (
+    id TEXT PRIMARY KEY, location TEXT NOT NULL, province TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    completed_at DATETIME, error TEXT
+);
+CREATE TABLE run_results (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
+    municipality_id INTEGER, geo_score REAL, web_score REAL,
+    final_score REAL, tier TEXT, assessment TEXT, opportunities TEXT, risks TEXT
+);
+CREATE TABLE web_intel_cache (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, municipality_id INTEGER NOT NULL UNIQUE,
+    business_count INTEGER, avg_price_level REAL, places_data TEXT,
+    tavily_snippets TEXT, fetched_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    expires_at DATETIME
+);
+CREATE TABLE chat_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
+    role TEXT NOT NULL, content TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
+    province TEXT, municipality TEXT, slug TEXT NOT NULL UNIQUE,
+    markdown TEXT NOT NULL, file_path TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE kb_docs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    municipality_id INTEGER NOT NULL,
+    province TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    generated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    is_current INTEGER NOT NULL DEFAULT 1
+);
+"""
+
+
+@pytest.fixture(autouse=True)
+def fresh_db(tmp_path, monkeypatch):
+    db_path = tmp_path / "test_helio.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(SCHEMA_SQL)
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(config, "HELIO_DB", db_path)
+    import importlib
+    import app.db.store as store
+    importlib.reload(store)
+    yield db_path
+
+
+def test_create_run_inserts_row(fresh_db):
+    from app.db.store import create_run
+    create_run("abc123", "Laguna", "Laguna")
+    conn = sqlite3.connect(str(fresh_db))
+    row = conn.execute("SELECT * FROM runs WHERE id='abc123'").fetchone()
+    conn.close()
+    assert row is not None
+    assert row[1] == "Laguna"
+    assert row[3] == "running"
+
+
+def test_complete_run_inserts_results(fresh_db):
+    from app.db.store import create_run, complete_run
+    create_run("run1", "Laguna", "Laguna")
+    targets = [
+        {"municipality": "San Pablo", "province": "Laguna", "geo_score": 0.7,
+         "web_score": 0.4, "final_score": 0.61, "tier": "HIGH",
+         "assessment": "Good", "opportunity": "Solar", "risk": "Rain"},
+    ]
+    complete_run("run1", targets)
+    conn = sqlite3.connect(str(fresh_db))
+    count = conn.execute("SELECT COUNT(*) FROM run_results WHERE run_id='run1'").fetchone()[0]
+    conn.close()
+    assert count == 1
+
+
+def test_get_latest_scored_municipalities_excludes_stale_assessment(fresh_db):
+    from app.db.store import get_latest_scored_municipalities
+    conn = sqlite3.connect(str(fresh_db))
+    conn.execute(
+        "INSERT INTO municipalities (id, name, province, region, lat, lon, population, income_class) "
+        "VALUES (1, 'Biñan', 'Laguna', 'Region IV-A', 14.33, 121.08, 407437, '1st')"
+    )
+    conn.execute(
+        "INSERT INTO geo_scores (municipality_id, geo_score, computed_at) "
+        "VALUES (1, 0.72, '2026-07-08 11:37:53')"
+    )
+    conn.execute(
+        "INSERT INTO runs (id, location, province, status, completed_at) "
+        "VALUES ('old_run', 'Laguna', 'Laguna', 'done', '2026-07-01 00:00:00')"
+    )
+    conn.execute(
+        "INSERT INTO run_results (run_id, municipality_id, geo_score, web_score, final_score, "
+        "tier, assessment, opportunities, risks) "
+        "VALUES ('old_run', 1, 0.72, 0.5, 0.65, 'MEDIUM', 'stale text', '[]', '[]')"
+    )
+    conn.commit()
+    conn.close()
+
+    rows = get_latest_scored_municipalities()
+    assert len(rows) == 1
+    assert rows[0]["name"] == "Biñan"
+    assert rows[0]["geo_score"] == 0.72
+    assert rows[0]["assessment"] is None
+    assert rows[0]["final_score"] is None
+
+
+def test_get_latest_scored_municipalities_includes_current_assessment(fresh_db):
+    from app.db.store import get_latest_scored_municipalities
+    conn = sqlite3.connect(str(fresh_db))
+    conn.execute(
+        "INSERT INTO municipalities (id, name, province, region, lat, lon, population, income_class) "
+        "VALUES (2, 'Jolo', 'Sulu', 'Region IX', 6.05, 121.0, 122831, '2nd')"
+    )
+    conn.execute(
+        "INSERT INTO geo_scores (municipality_id, geo_score, computed_at) "
+        "VALUES (2, 0.81, '2026-07-08 11:37:53')"
+    )
+    conn.execute(
+        "INSERT INTO runs (id, location, province, status, completed_at) "
+        "VALUES ('new_run', 'Sulu', 'Sulu', 'done', '2026-07-09 01:00:00')"
+    )
+    conn.execute(
+        "INSERT INTO run_results (run_id, municipality_id, geo_score, web_score, final_score, "
+        "tier, assessment, opportunities, risks) "
+        "VALUES ('new_run', 2, 0.81, 0.4, 0.71, 'HIGH', 'current text', '[\"opp\"]', '[\"risk\"]')"
+    )
+    conn.commit()
+    conn.close()
+
+    rows = get_latest_scored_municipalities()
+    assert rows[0]["assessment"] == "current text"
+    assert rows[0]["final_score"] == 0.71
+    assert rows[0]["opportunities"] == ["opp"]
+
+
+def test_get_score_breakdown_returns_none_without_geo_row(fresh_db):
+    from app.db.store import get_score_breakdown
+    assert get_score_breakdown(999) is None
+
+
+def test_get_score_breakdown_includes_web_when_cached(fresh_db):
+    from app.db.store import get_score_breakdown
+    conn = sqlite3.connect(str(fresh_db))
+    conn.execute(
+        "INSERT INTO municipalities (id, name, province, region, income_class) "
+        "VALUES (1, 'Jolo', 'Sulu', 'Region IX', '2nd')"
+    )
+    conn.execute(
+        "INSERT INTO geo_scores (municipality_id, solar_irradiance, solar_norm, income_score, "
+        "pop_density, pop_density_norm, geo_score) VALUES (1, 5.4, 0.6, 4, 300.0, 0.3, 0.55)"
+    )
+    conn.execute(
+        "INSERT INTO web_intel_cache (municipality_id, business_count, avg_price_level, "
+        "places_data, web_score) VALUES (1, 12, 2.0, '{}', 0.4)"
+    )
+    conn.commit()
+    conn.close()
+
+    breakdown = get_score_breakdown(1)
+    assert breakdown["geo"]["geo_score"] == 0.55
+    assert breakdown["web"] is not None
+    assert breakdown["web"]["web_score"] == 0.4
+
+
+def test_register_kb_doc_supersedes_previous_current_row(fresh_db):
+    from app.db.store import register_kb_doc, get_current_kb_docs
+    conn = sqlite3.connect(str(fresh_db))
+    conn.execute(
+        "INSERT INTO municipalities (id, name, province, region) VALUES (1, 'Jolo', 'Sulu', 'Region IX')"
+    )
+    conn.commit()
+    conn.close()
+
+    register_kb_doc(1, "Sulu", "sulu__jolo__run1.md", "run1")
+    superseded = register_kb_doc(1, "Sulu", "sulu__jolo__run2.md", "run2")
+
+    assert superseded == ["sulu__jolo__run1.md"]
+    docs = get_current_kb_docs(province="Sulu")
+    assert len(docs) == 1
+    assert docs[0]["file_path"] == "sulu__jolo__run2.md"
+
+
+def test_get_latest_report_for_province_returns_most_recent(fresh_db):
+    from app.db.store import get_latest_report_for_province
+    conn = sqlite3.connect(str(fresh_db))
+    conn.execute(
+        "INSERT INTO runs (id, location, province, status) VALUES ('r1', 'Laguna', 'Laguna', 'done')"
+    )
+    conn.execute(
+        "INSERT INTO runs (id, location, province, status) VALUES ('r2', 'Laguna', 'Laguna', 'done')"
+    )
+    conn.execute(
+        "INSERT INTO reports (run_id, province, municipality, slug, markdown, file_path, created_at) "
+        "VALUES ('r1', 'Laguna', NULL, 'laguna_old', '# old report', 'laguna_old.md', '2026-07-01 00:00:00')"
+    )
+    conn.execute(
+        "INSERT INTO reports (run_id, province, municipality, slug, markdown, file_path, created_at) "
+        "VALUES ('r2', 'Laguna', NULL, 'laguna_new', '# new report', 'laguna_new.md', '2026-07-09 00:00:00')"
+    )
+    conn.commit()
+    conn.close()
+
+    report = get_latest_report_for_province("Laguna")
+    assert report["markdown"] == "# new report"

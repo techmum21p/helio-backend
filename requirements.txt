@@ -1,0 +1,23 @@
+# Core API
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.0.0
+
+# LLM (Xiaomi MiMo via Anthropic-compatible gateway)
+anthropic>=0.40.0
+
+# Utils
+python-dotenv>=1.0.0
+loguru>=0.7.0
+
+# NOTE: deliberately excludes geopandas / earthengine-api / psgc / shapely /
+# pyproj / rdata / barangay / langgraph / langchain* — those are only used by
+# the offline/ batch pipeline (offline/scripts/, offline/pipeline/), which is
+# never imported by the live API. See MIGRATION_PLAN.md §3.2. If you deploy
+# offline/ anywhere, give it its own requirements-offline.txt — don't add
+# those packages here, it defeats the point of the split.
+#
+# Also deliberately excludes chromadb / sentence-transformers / torch* /
+# reportlab — dropped entirely from helio v1, not just deferred. See
+# MIGRATION_PLAN.md's "Update (post-draft)" note at the top: search_kb reads
+# scoped kb/intel + kb/reports content directly, no vector store.

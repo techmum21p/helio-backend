@@ -1,4 +1,4 @@
-# Helio API
+# Helio
 
 FastAPI backend for Helio — see `../MIGRATION_PLAN.md` (workspace root) for
 the full inventory, API surface, and dependency-risk writeup this was

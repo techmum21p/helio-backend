@@ -2,17 +2,17 @@
 
 **Province:** Catanduanes  
 **Region:** Region V (Bicol Region)  
-**Income Class:** 1st (1st=highest, 6th=lowest)  
-**Estimated Population:** 97,539  
-**Urban/Rural:** Urban
+**Income Class:** 4th (1st=highest, 6th=lowest)  
+**Estimated Population:** 20,796  
+**Urban/Rural:** Rural
 
 ## Opportunity Score
 | Metric | Value |
 |--------|-------|
-| Final Score | 0.640 |
+| Final Score | 0.464 |
 | Tier | **MEDIUM** |
-| Geo Score | 0.659 |
-| Est. Annual Solar Yield | 1,560 kWh/kWp |
+| Geo Score | 0.407 |
+| Est. Annual Solar Yield | 1,524 kWh/kWp |
 
 ## Commercial Activity (Google Places)
 - Businesses found nearby: **20**
@@ -21,11 +21,11 @@
 - Average price level: 0/4
 
 ## AI Assessment
-Pandan, as the capital municipality of typhoon-prone Catanduanes, presents a mixed profile; its "1st class" income status is likely driven by its administrative role and remittance inflows rather than robust industrial activity, which is reflected in the low price level of local businesses. The moderate solar irradiance is viable for installations, but the small relative population score indicates a limited initial market size concentrated in a provincial urban center.
+Pandan, Catanduanes presents a modest opportunity for solar installation, primarily due to its adequate solar irradiance and its location on an island province where grid stability can be a concern. However, its rural, 4th-class income status and small population suggest a limited immediate market for large-scale commercial projects, making off-grid or community-based solar solutions more relevant.
 
-**Key Opportunity:** Target resilient solar-plus-storage systems for government buildings, schools, and households of overseas Filipino workers (OFWs) to ensure power continuity and attract investment in the region.
+**Key Opportunity:** Develop and market resilient off-grid solar home systems or micro-grid solutions to improve energy access in remote barangays of Pandan, where extending the main grid is costly and reliability is low.
 
-**Key Risk:** High vulnerability to frequent and severe typhoons could damage installations, increase insurance costs, and deter long-term investment without specialized engineering and financing.
+**Key Risk:** The municipality's high vulnerability to typhoons (as part of the "typhoon corridor" of Catanduanes) poses a significant risk to the physical integrity of solar installations and the financial security of customers without robust insurance or after-sales support.
 
 ## Web Intelligence
 **Economic Activity:**
@@ -40,5 +40,5 @@ erties, the proliferation of condominiums, the construction of mixed-use structu
 **Solar Awareness:**
 
 
-## Barangays (26 total)
-Balagñonan, San Rafael, Cobo, Marambong, San Andres, Wagdas, Pandan Del Sur, Panuto, Libod, Catamban, Santa Cruz, Porot, Tabugoc, San Roque, Tokio, Oga, Baldoc, Napo, Hiyop, Pandan Del Norte, Lourdes, Salvacion, Lumabao, Bagawang, Canlubi, San Isidro
+## Barangays (0 total)
+Not available

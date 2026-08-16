@@ -2,17 +2,17 @@
 
 **Province:** Catanduanes  
 **Region:** Region V (Bicol Region)  
-**Income Class:** 5th (1st=highest, 6th=lowest)  
-**Estimated Population:** 40,805  
+**Income Class:** 4th (1st=highest, 6th=lowest)  
+**Estimated Population:** 14,578  
 **Urban/Rural:** Rural
 
 ## Opportunity Score
 | Metric | Value |
 |--------|-------|
-| Final Score | 0.398 |
+| Final Score | 0.466 |
 | Tier | **MEDIUM** |
-| Geo Score | 0.245 |
-| Est. Annual Solar Yield | 1,499 kWh/kWp |
+| Geo Score | 0.342 |
+| Est. Annual Solar Yield | 1,483 kWh/kWp |
 
 ## Commercial Activity (Google Places)
 - Businesses found nearby: **20**
@@ -21,11 +21,11 @@
 - Average price level: 2.0/4
 
 ## AI Assessment
-San Miguel, Catanduanes is a small, rural, 5th-class municipality with moderate solar potential, but its remote island location in the typhoon belt significantly shapes project viability. The recent national news highlighting a ₱600 million solar lighting project and broader renewable energy legislation presents a clear demand signal, but the area's low commercial density and income level suggest the immediate market is likely anchored in public-sector and resilient community projects rather than high-volume private sales.
+San Miguel, Catanduanes is a rural, 4th-class municipality with limited economic anchors, making the residential market for solar installations likely constrained. However, the recent ₱600 million government allocation for solar lighting in the region signals a concrete opportunity for public-sector or community-scale projects rather than a strong residential commercial market.
 
-**Key Opportunity:** Bidding on or supplying the announced ₱600 million government solar lighting project for regional infrastructure, leveraging the clear policy and budget allocation.
+**Key Opportunity:** Leverage the announced ₱600 million government solar lighting project in the region to bid for municipal-scale or public facility solar contracts.
 
-**Key Risk:** High exposure to typhoons and severe weather as an island municipality, which increases project insurance costs and potential for physical damage, demanding specialized, high-resilience installations.
+**Key Risk:** High typhoon exposure in Catanduanes poses a significant operational and financial risk for solar infrastructure durability and maintenance costs.
 
 ## Web Intelligence
 **Economic Activity:**
@@ -40,5 +40,5 @@ organized NEDA into the Department of Economy,. Planning, and Development (DEPDe
 **Solar Awareness:**
 
 
-## Barangays (24 total)
-Boton, Katipunan, Pagsangahan, Siay, San Marcos, J. M. Alberto, Paraiso, Pangilao, Santa Elena, Poblacion District III, Atsan, Balatohan, Buhi, Obo, Pacogon, Kilikilihan, Solong, Poblacion District II, Progreso, Salvacion, Tobrehon, Dayawa, San Juan, Mabato
+## Barangays (0 total)
+Not available

@@ -14,10 +14,14 @@ managed (own `.git`) — see `../CLAUDE.md` for the two-repo workspace layout.
   `config.KB_INTEL` / `config.KB_REPORTS` against **bare filenames** stored
   in the `kb_docs`/`reports` DB tables (never absolute paths — those don't
   survive a fresh checkout on another machine).
-- No Render Persistent Disk — `data/helio.db` and `kb/intel/**/*.md`,
-  `kb/reports/**/*.md` are committed as seed data, deliberately un-ignored
-  in `.gitignore`. Writes since the last commit (refreshed assessments, chat
-  history) reset on redeploy.
+- No Render Persistent Disk — this no longer means writes are lost on
+  redeploy. Production reads/writes go to Postgres (Supabase free tier) via
+  `DATABASE_URL`; `data/helio.db` and `kb/intel/**/*.md`, `kb/reports/**/*.md`
+  stay committed as seed data (still un-ignored in `.gitignore`), loaded into
+  Supabase once via `scripts/seed_postgres.py` and re-run manually whenever
+  seed data changes. Local dev still uses `data/helio.db` directly
+  (`DATABASE_URL` unset) — see `app/db/store.py`'s dialect switch. See
+  `docs/superpowers/specs/2026-08-23-postgres-migration-design.md`.
 - No geopandas/earthengine-api/shapely/pyproj/langgraph/langchain* /
   chromadb/sentence-transformers/torch* in `requirements.txt` — those stay
   in an offline-only batch pipeline (`offline/`, not yet ported), with its
@@ -52,6 +56,9 @@ the committed `data/helio.db`. Render is a later, separate step (devops-agent).
 
 ## Chat contract
 
-`POST /chat` is stateless: `{message, history, run_id?}` →
-`{reply, history}`. The caller (frontend) owns and replays `history` — the
-backend does not persist conversation state across requests.
+`POST /chat`: `{message, conversation_id}` → `{reply, history}`. The
+backend owns conversation history — it loads prior turns for
+`conversation_id` from the DB, appends the new turn, and returns the full
+history. The client generates `conversation_id` (a UUID, persisted in
+`localStorage`) and no longer sends or owns the history array itself. See
+`docs/superpowers/specs/2026-08-23-postgres-migration-design.md`.

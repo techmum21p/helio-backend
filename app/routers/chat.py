@@ -3,8 +3,8 @@ keyed by the client-generated conversation_id."""
 from fastapi import APIRouter
 
 from app.services.chatbot import chat as run_chat
-from app.db.store import create_conversation
-from app.models.chat import ChatRequest, ChatResponse, ChatMessage
+from app.db.store import create_conversation, load_chat_history
+from app.models.chat import ChatRequest, ChatResponse, ChatMessage, ChatHistoryResponse
 
 router = APIRouter()
 
@@ -17,3 +17,9 @@ def post_chat(payload: ChatRequest):
         reply=reply,
         history=[ChatMessage(**m) for m in updated_history],
     )
+
+
+@router.get("/chat/{conversation_id}", response_model=ChatHistoryResponse)
+def get_chat_history(conversation_id: str):
+    history = load_chat_history(conversation_id)
+    return ChatHistoryResponse(history=[ChatMessage(**m) for m in history])

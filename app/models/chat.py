@@ -20,3 +20,7 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     reply: str
     history: list[ChatMessage]
+
+
+class ChatHistoryResponse(BaseModel):
+    history: list[ChatMessage]

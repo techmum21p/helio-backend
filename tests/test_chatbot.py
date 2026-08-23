@@ -48,3 +48,35 @@ def test_chat_includes_prior_turns_in_agent_loop_input(fresh_db):
     assert sent_messages[0] == {"role": "user", "content": "earlier question"}
     assert sent_messages[1] == {"role": "assistant", "content": "earlier answer"}
     assert sent_messages[2] == {"role": "user", "content": "new question"}
+
+
+def test_get_chat_history_returns_persisted_messages(fresh_db):
+    from app.db.store import create_conversation, save_chat_message
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    create_conversation("conv-history-test")
+    save_chat_message("conv-history-test", "user", "hello")
+    save_chat_message("conv-history-test", "assistant", "hi there")
+
+    client = TestClient(app)
+    response = client.get("/chat/conv-history-test")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "history": [
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "hi there"},
+        ]
+    }
+
+
+def test_get_chat_history_empty_for_unknown_conversation(fresh_db):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app)
+    response = client.get("/chat/unknown-conversation-id")
+
+    assert response.status_code == 200
+    assert response.json() == {"history": []}

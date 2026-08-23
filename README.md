@@ -52,7 +52,7 @@ original design table.)
 ## Local dev
 
 ```bash
-uvicorn app.main:app --reload   # http://127.0.0.1:8000
+.venv/bin/uvicorn app.main:app --reload --port 8000   # http://127.0.0.1:8000
 pytest                          # backend/tests/
 ```
 

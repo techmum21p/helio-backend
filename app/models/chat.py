@@ -14,8 +14,7 @@ class ChatMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str
-    history: list[ChatMessage] = []
-    run_id: str = ""
+    conversation_id: str
 
 
 class ChatResponse(BaseModel):

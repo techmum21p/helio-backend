@@ -84,16 +84,19 @@ CREATE TABLE IF NOT EXISTS runs (
     error        TEXT
 );
 CREATE TABLE IF NOT EXISTS run_results (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    run_id          TEXT    NOT NULL REFERENCES runs(id),
-    municipality_id INTEGER REFERENCES municipalities(id),
-    geo_score       REAL,
-    web_score       REAL,
-    final_score     REAL,
-    tier            TEXT,
-    assessment      TEXT,
-    opportunities   TEXT,
-    risks           TEXT
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id           TEXT    NOT NULL REFERENCES runs(id),
+    municipality_id  INTEGER REFERENCES municipalities(id),
+    geo_score        REAL,
+    web_score        REAL,
+    final_score      REAL,
+    tier             TEXT,
+    assessment       TEXT,
+    opportunities    TEXT,
+    risks            TEXT,
+    solar_irradiance REAL,
+    solar_yield_kwh  REAL,
+    pop_density      REAL
 );
 CREATE INDEX IF NOT EXISTS idx_run_results_score ON run_results(run_id, final_score DESC);
 CREATE TABLE IF NOT EXISTS web_intel_cache (
@@ -104,7 +107,8 @@ CREATE TABLE IF NOT EXISTS web_intel_cache (
     places_data     TEXT,
     tavily_snippets TEXT,
     fetched_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
-    expires_at      DATETIME
+    expires_at      DATETIME,
+    web_score       REAL
 );
 CREATE INDEX IF NOT EXISTS idx_web_intel_expires ON web_intel_cache(expires_at);
 CREATE TABLE IF NOT EXISTS conversations (
@@ -254,6 +258,40 @@ def _create_schema() -> None:
         conn.close()
 
 
+def _migrate_chat_messages_schema() -> None:
+    """Drop+recreate chat_messages if it's still on the old run_id-keyed
+    schema (pre-dates the conversation_id-keyed schema). Must run BEFORE
+    _create_schema(), since _create_schema()'s chat_messages index creation
+    (`CREATE INDEX ... ON chat_messages(conversation_id, ...)`) would abort
+    the rest of its executescript on a DB where chat_messages still exists
+    but lacks a conversation_id column (CREATE TABLE IF NOT EXISTS is a
+    no-op there, but the index statement right after it is not).
+    Not needed for Postgres: POSTGRES_SCHEMA is already the final shape,
+    since Supabase databases are seeded fresh (see scripts/seed_postgres.py)."""
+    if _is_postgres():
+        return
+    conn = _get_conn()
+    try:
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(chat_messages)").fetchall()}
+        if cols and "conversation_id" not in cols:
+            conn.execute("DROP TABLE chat_messages")
+            conn.execute("""
+                CREATE TABLE chat_messages (
+                    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                    conversation_id TEXT NOT NULL REFERENCES conversations(id),
+                    role            TEXT NOT NULL,
+                    content         TEXT NOT NULL,
+                    created_at      DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            conn.commit()
+            logger.info("db_store: migrated chat_messages to conversation_id schema")
+    except Exception as e:
+        logger.warning(f"db_store: chat_messages migration check failed: {e}")
+    finally:
+        conn.close()
+
+
 def _migrate() -> None:
     """Incremental migrations for pre-existing local SQLite DBs (idempotent).
     Not needed for Postgres: POSTGRES_SCHEMA above is already the final shape,
@@ -278,27 +316,11 @@ def _migrate() -> None:
             logger.info(f"db_store: added {col} column to run_results")
         except Exception:
             pass
-    try:
-        cols = {row["name"] for row in conn.execute("PRAGMA table_info(chat_messages)").fetchall()}
-        if cols and "conversation_id" not in cols:
-            conn.execute("DROP TABLE chat_messages")
-            conn.execute("""
-                CREATE TABLE chat_messages (
-                    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-                    conversation_id TEXT NOT NULL REFERENCES conversations(id),
-                    role            TEXT NOT NULL,
-                    content         TEXT NOT NULL,
-                    created_at      DATETIME DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
-            conn.commit()
-            logger.info("db_store: migrated chat_messages to conversation_id schema")
-    except Exception as e:
-        logger.warning(f"db_store: chat_messages migration check failed: {e}")
     conn.close()
 
 
 try:
+    _migrate_chat_messages_schema()
     _create_schema()
     _migrate()
 except Exception as e:
@@ -441,6 +463,8 @@ def save_report(
 
 
 def create_conversation(conversation_id: str) -> None:
+    if not conversation_id:
+        return
     conn = _get_conn()
     try:
         if _is_postgres():
@@ -476,7 +500,7 @@ def load_chat_history(conversation_id: str) -> list[dict]:
     conn = _get_conn()
     try:
         rows = _execute(conn,
-            "SELECT role, content FROM chat_messages WHERE conversation_id=? ORDER BY created_at",
+            "SELECT role, content FROM chat_messages WHERE conversation_id=? ORDER BY created_at, id",
             (conversation_id,),
         ).fetchall()
         return [{"role": r["role"], "content": r["content"]} for r in rows]

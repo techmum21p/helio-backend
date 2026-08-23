@@ -16,8 +16,13 @@ from pathlib import Path
 
 import psycopg2
 import psycopg2.extras
+from dotenv import load_dotenv
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(BACKEND_ROOT))
+
+load_dotenv()
+
 SQLITE_DB = BACKEND_ROOT / "data" / "helio.db"
 
 TABLES_IN_ORDER = [
@@ -53,6 +58,11 @@ def main() -> None:
         print(f"Source SQLite DB not found at {SQLITE_DB}")
         sys.exit(1)
 
+    os.environ.setdefault("DATABASE_URL", database_url)
+    from app.db import store
+    store._create_schema()
+    print("Schema created (idempotent).")
+
     sqlite_conn = sqlite3.connect(str(SQLITE_DB))
     sqlite_conn.row_factory = sqlite3.Row
     pg_conn = psycopg2.connect(database_url)
@@ -74,6 +84,15 @@ def main() -> None:
         psycopg2.extras.execute_batch(pg_cur, upsert_sql, values)
         pg_conn.commit()
         print(f"{table}: seeded {len(rows)} rows")
+
+    SERIAL_TABLES = ["municipalities", "geo_scores", "run_results", "web_intel_cache", "reports", "kb_docs"]
+    for table in SERIAL_TABLES:
+        pg_cur.execute(
+            f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
+            f"COALESCE((SELECT MAX(id) FROM {table}), 1))"
+        )
+    pg_conn.commit()
+    print("Sequences reset for all SERIAL tables.")
 
     pg_cur.close()
     pg_conn.close()

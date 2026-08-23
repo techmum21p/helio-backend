@@ -115,18 +115,21 @@ def test_stale_with_cached_web_intel_resynthesizes(fresh_db, monkeypatch, tmp_pa
     conn.close()
 
     from app.services import refresh
+    from app.services.synthesis import tier_of
     monkeypatch.setattr(
         refresh, "synthesize_municipality",
         lambda municipality, geo, intel: {
-            "assessment": "fresh text", "confidence": "HIGH",
+            "assessment": "fresh text",
             "opportunity": "opp", "risk": "risk",
         },
     )
 
     result = refresh.maybe_refresh_assessment(1)
     assert result["assessment"] == "fresh text"
-    assert result["tier"] == "HIGH"
     assert result["final_score"] is not None
+    # Tier must be grounded on final_score alone — never on the LLM's own
+    # judgment — so it always matches the shared tier_of() thresholds.
+    assert result["tier"] == tier_of(result["final_score"])
 
 
 def test_stale_resynthesis_deletes_old_kb_intel_file_for_same_municipality(fresh_db, monkeypatch, tmp_path):
@@ -163,7 +166,7 @@ def test_stale_resynthesis_deletes_old_kb_intel_file_for_same_municipality(fresh
     monkeypatch.setattr(
         refresh, "synthesize_municipality",
         lambda municipality, geo, intel: {
-            "assessment": "fresh text", "confidence": "HIGH",
+            "assessment": "fresh text",
             "opportunity": "opp", "risk": "risk",
         },
     )

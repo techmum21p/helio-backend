@@ -48,6 +48,7 @@ Rules:
 - If a requested ranking basis is not in the database (e.g. poverty incidence), say so plainly and offer the nearest available metric or narrative context from search_kb.
 - If a place name is ambiguous (e.g. "Davao"), ask the user which one they mean, or query each candidate.
 - If the tools return no data for a question, say so honestly rather than guessing.
+- If the user points out a number, tier, or ranking that looks wrong or inconsistent, do not invent a plausible-sounding explanation (e.g. an unverified "risk adjustment" or "penalty factor"). Only state a mechanism you can actually confirm — e.g. by re-running the relevant tool, or by checking run_sql_query against the schema. If you cannot verify why, say plainly that you don't know and that it should be checked directly rather than guessing at a cause.
 - Be direct and practical — your user is a business owner, not an analyst.
 """
 

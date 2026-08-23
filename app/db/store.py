@@ -427,11 +427,20 @@ def get_municipality_id(name: str, province: str) -> int | None:
 
 def get_latest_scored_municipalities() -> list[dict]:
     """
-    One row per municipality. Assessment fields (final_score, web_score, tier,
+    One row per municipality. Assessment fields (final_score, web_score,
     assessment) are None and opportunities/risks are [] unless the latest 'done'
     run's run_results row for that municipality completed at or after the
     municipality's geo_scores.computed_at — i.e. its basis is current.
+
+    tier is never read from the stored run_results.tier column — it's
+    recomputed here from final_score via synthesis.tier_of() every time, so a
+    municipality can never show a score without a matching tier (or a stale/
+    hand-edited tier that disagrees with its score). See synthesis.tier_of
+    docstring: it's the single source of truth for tier labeling.
     """
+    from app.services.synthesis import tier_of  # call-time import: avoids a
+    # module-load-time dependency from the db layer on the services layer.
+
     conn = _get_conn()
     try:
         geo_rows = conn.execute(
@@ -480,7 +489,7 @@ def get_latest_scored_municipalities() -> list[dict]:
             "geo_score":       g["geo_score"],
             "final_score":     cur["final_score"] if cur else None,
             "web_score":       cur["web_score"] if cur else None,
-            "tier":            cur["tier"] if cur else None,
+            "tier":            tier_of(cur["final_score"]) if cur else None,
             "assessment":      cur["assessment"] if cur else None,
             "opportunities":   json.loads(cur["opportunities"]) if cur and cur["opportunities"] else [],
             "risks":           json.loads(cur["risks"]) if cur and cur["risks"] else [],

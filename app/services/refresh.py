@@ -17,7 +17,7 @@ from loguru import logger
 from app import config
 from app.db import store as db_store
 from app.services.geo_scores_read import _load_scores_from_db
-from app.services.synthesis import synthesize_municipality, compute_final_score
+from app.services.synthesis import synthesize_municipality, compute_final_score, tier_of
 from app.services.kb_builder import save_municipality_docs
 
 
@@ -90,7 +90,7 @@ def maybe_refresh_assessment(municipality_id: int) -> dict | None:
         "geo_score":        geo.get("geo_score", 0),
         "web_score":        web_score,
         "final_score":      final_score,
-        "tier":             narrative["confidence"],
+        "tier":             tier_of(final_score),
         "assessment":       narrative["assessment"],
         "opportunity":      narrative["opportunity"],
         "risk":             narrative["risk"],
@@ -104,7 +104,7 @@ def maybe_refresh_assessment(municipality_id: int) -> dict | None:
     try:
         final_scores = {row["name"]: {
             "final_score":        final_score,
-            "tier":               narrative["confidence"],
+            "tier":               tier_of(final_score),
             "geo_score":          geo.get("geo_score", 0),
             "solar_kwh_estimate": geo.get("solar_yield_kwh", 0),
             "assessment":         narrative["assessment"],

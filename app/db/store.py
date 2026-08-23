@@ -1,13 +1,21 @@
 """
 DB I/O for pipeline runs, results, reports, and chat messages.
-Replaces agents/session_store.py — all writes go to data/helio.db.
+Replaces agents/session_store.py — all writes go to data/helio.db locally,
+or to Postgres (Supabase) in production when DATABASE_URL is set.
 """
 import json
+import os
 import sqlite3
 from datetime import datetime, timezone
 from loguru import logger
 
 from app import config
+
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+
+def _is_postgres() -> bool:
+    return bool(DATABASE_URL)
 
 
 def _get_conn() -> sqlite3.Connection:

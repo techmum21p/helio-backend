@@ -18,105 +18,235 @@ def _is_postgres() -> bool:
     return bool(DATABASE_URL)
 
 
-def _get_conn() -> sqlite3.Connection:
+def _get_conn():
+    if _is_postgres():
+        import psycopg2
+        import psycopg2.extras
+        return psycopg2.connect(DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor)
     conn = sqlite3.connect(str(config.HELIO_DB))
     conn.row_factory = sqlite3.Row
     return conn
 
 
+def _execute(conn, sql: str, params=()):
+    """Run a query written with sqlite3 '?' placeholders against either
+    dialect. Postgres cursors use RealDictCursor, so callers using
+    row["col"] work identically to sqlite3.Row on both dialects."""
+    if _is_postgres():
+        cur = conn.cursor()
+        cur.execute(sql.replace("?", "%s"), params)
+        return cur
+    return conn.execute(sql, params)
+
+
+def _executescript(conn, sql: str) -> None:
+    if _is_postgres():
+        cur = conn.cursor()
+        cur.execute(sql)
+        cur.close()
+    else:
+        conn.executescript(sql)
+
+
+SQLITE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS municipalities (
+    id           INTEGER PRIMARY KEY,
+    name         TEXT    NOT NULL,
+    province     TEXT    NOT NULL,
+    region       TEXT    NOT NULL,
+    lat          REAL,
+    lon          REAL,
+    area_km2     REAL,
+    population   INTEGER,
+    income_class TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_municipalities_name_province
+    ON municipalities(name, province);
+CREATE TABLE IF NOT EXISTS geo_scores (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    municipality_id   INTEGER NOT NULL UNIQUE REFERENCES municipalities(id),
+    solar_irradiance  REAL,
+    solar_norm        REAL,
+    income_score      REAL,
+    pop_density       REAL,
+    pop_density_norm  REAL,
+    geo_score         REAL,
+    computed_at       DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_geo_score ON geo_scores(geo_score DESC);
+CREATE TABLE IF NOT EXISTS runs (
+    id           TEXT PRIMARY KEY,
+    location     TEXT NOT NULL,
+    province     TEXT,
+    status       TEXT NOT NULL DEFAULT 'pending',
+    created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
+    completed_at DATETIME,
+    error        TEXT
+);
+CREATE TABLE IF NOT EXISTS run_results (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          TEXT    NOT NULL REFERENCES runs(id),
+    municipality_id INTEGER REFERENCES municipalities(id),
+    geo_score       REAL,
+    web_score       REAL,
+    final_score     REAL,
+    tier            TEXT,
+    assessment      TEXT,
+    opportunities   TEXT,
+    risks           TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_run_results_score ON run_results(run_id, final_score DESC);
+CREATE TABLE IF NOT EXISTS web_intel_cache (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    municipality_id INTEGER NOT NULL UNIQUE REFERENCES municipalities(id),
+    business_count  INTEGER,
+    avg_price_level REAL,
+    places_data     TEXT,
+    tavily_snippets TEXT,
+    fetched_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
+    expires_at      DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_web_intel_expires ON web_intel_cache(expires_at);
+CREATE TABLE IF NOT EXISTS conversations (
+    id         TEXT PRIMARY KEY,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id),
+    role            TEXT NOT NULL,
+    content         TEXT NOT NULL,
+    created_at      DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_conversation ON chat_messages(conversation_id, created_at);
+CREATE TABLE IF NOT EXISTS reports (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id       TEXT NOT NULL REFERENCES runs(id),
+    province     TEXT,
+    municipality TEXT,
+    slug         TEXT NOT NULL UNIQUE,
+    markdown     TEXT NOT NULL,
+    file_path    TEXT,
+    created_at   DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS kb_docs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    municipality_id INTEGER NOT NULL REFERENCES municipalities(id),
+    province        TEXT NOT NULL,
+    file_path       TEXT NOT NULL,
+    run_id          TEXT NOT NULL,
+    generated_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+    is_current      INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_kb_docs_current
+    ON kb_docs(province, municipality_id, is_current);
+"""
+
+POSTGRES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS municipalities (
+    id           SERIAL PRIMARY KEY,
+    name         TEXT    NOT NULL,
+    province     TEXT    NOT NULL,
+    region       TEXT    NOT NULL,
+    lat          REAL,
+    lon          REAL,
+    area_km2     REAL,
+    population   INTEGER,
+    income_class TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_municipalities_name_province
+    ON municipalities(name, province);
+CREATE TABLE IF NOT EXISTS geo_scores (
+    id                SERIAL PRIMARY KEY,
+    municipality_id   INTEGER NOT NULL UNIQUE REFERENCES municipalities(id),
+    solar_irradiance  REAL,
+    solar_norm        REAL,
+    income_score      REAL,
+    pop_density       REAL,
+    pop_density_norm  REAL,
+    geo_score         REAL,
+    computed_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_geo_score ON geo_scores(geo_score DESC);
+CREATE TABLE IF NOT EXISTS runs (
+    id           TEXT PRIMARY KEY,
+    location     TEXT NOT NULL,
+    province     TEXT,
+    status       TEXT NOT NULL DEFAULT 'pending',
+    created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    completed_at TIMESTAMP,
+    error        TEXT
+);
+CREATE TABLE IF NOT EXISTS run_results (
+    id               SERIAL PRIMARY KEY,
+    run_id           TEXT    NOT NULL REFERENCES runs(id),
+    municipality_id  INTEGER REFERENCES municipalities(id),
+    geo_score        REAL,
+    web_score        REAL,
+    final_score      REAL,
+    tier             TEXT,
+    assessment       TEXT,
+    opportunities    TEXT,
+    risks            TEXT,
+    solar_irradiance REAL,
+    solar_yield_kwh  REAL,
+    pop_density      REAL
+);
+CREATE INDEX IF NOT EXISTS idx_run_results_score ON run_results(run_id, final_score DESC);
+CREATE TABLE IF NOT EXISTS web_intel_cache (
+    id              SERIAL PRIMARY KEY,
+    municipality_id INTEGER NOT NULL UNIQUE REFERENCES municipalities(id),
+    business_count  INTEGER,
+    avg_price_level REAL,
+    places_data     TEXT,
+    tavily_snippets TEXT,
+    fetched_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    expires_at      TIMESTAMP,
+    web_score       REAL
+);
+CREATE INDEX IF NOT EXISTS idx_web_intel_expires ON web_intel_cache(expires_at);
+CREATE TABLE IF NOT EXISTS conversations (
+    id         TEXT PRIMARY KEY,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id              SERIAL PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id),
+    role            TEXT NOT NULL,
+    content         TEXT NOT NULL,
+    created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_conversation ON chat_messages(conversation_id, created_at);
+CREATE TABLE IF NOT EXISTS reports (
+    id           SERIAL PRIMARY KEY,
+    run_id       TEXT NOT NULL REFERENCES runs(id),
+    province     TEXT,
+    municipality TEXT,
+    slug         TEXT NOT NULL UNIQUE,
+    markdown     TEXT NOT NULL,
+    file_path    TEXT,
+    created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS kb_docs (
+    id              SERIAL PRIMARY KEY,
+    municipality_id INTEGER NOT NULL REFERENCES municipalities(id),
+    province        TEXT NOT NULL,
+    file_path       TEXT NOT NULL,
+    run_id          TEXT NOT NULL,
+    generated_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    is_current      INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_kb_docs_current
+    ON kb_docs(province, municipality_id, is_current);
+"""
+
+
 def _create_schema() -> None:
     """Create all tables if they don't exist (idempotent)."""
-    schema = """
-    CREATE TABLE IF NOT EXISTS municipalities (
-        id           INTEGER PRIMARY KEY,
-        name         TEXT    NOT NULL,
-        province     TEXT    NOT NULL,
-        region       TEXT    NOT NULL,
-        lat          REAL,
-        lon          REAL,
-        area_km2     REAL,
-        population   INTEGER,
-        income_class TEXT
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_municipalities_name_province
-        ON municipalities(name, province);
-    CREATE TABLE IF NOT EXISTS geo_scores (
-        id                INTEGER PRIMARY KEY AUTOINCREMENT,
-        municipality_id   INTEGER NOT NULL UNIQUE REFERENCES municipalities(id),
-        solar_irradiance  REAL,
-        solar_norm        REAL,
-        income_score      REAL,
-        pop_density       REAL,
-        pop_density_norm  REAL,
-        geo_score         REAL,
-        computed_at       DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE INDEX IF NOT EXISTS idx_geo_score ON geo_scores(geo_score DESC);
-    CREATE TABLE IF NOT EXISTS runs (
-        id           TEXT PRIMARY KEY,
-        location     TEXT NOT NULL,
-        province     TEXT,
-        status       TEXT NOT NULL DEFAULT 'pending',
-        created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
-        completed_at DATETIME,
-        error        TEXT
-    );
-    CREATE TABLE IF NOT EXISTS run_results (
-        id              INTEGER PRIMARY KEY AUTOINCREMENT,
-        run_id          TEXT    NOT NULL REFERENCES runs(id),
-        municipality_id INTEGER REFERENCES municipalities(id),
-        geo_score       REAL,
-        web_score       REAL,
-        final_score     REAL,
-        tier            TEXT,
-        assessment      TEXT,
-        opportunities   TEXT,
-        risks           TEXT
-    );
-    CREATE INDEX IF NOT EXISTS idx_run_results_score ON run_results(run_id, final_score DESC);
-    CREATE TABLE IF NOT EXISTS web_intel_cache (
-        id              INTEGER PRIMARY KEY AUTOINCREMENT,
-        municipality_id INTEGER NOT NULL UNIQUE REFERENCES municipalities(id),
-        business_count  INTEGER,
-        avg_price_level REAL,
-        places_data     TEXT,
-        tavily_snippets TEXT,
-        fetched_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
-        expires_at      DATETIME
-    );
-    CREATE INDEX IF NOT EXISTS idx_web_intel_expires ON web_intel_cache(expires_at);
-    CREATE TABLE IF NOT EXISTS chat_messages (
-        id         INTEGER PRIMARY KEY AUTOINCREMENT,
-        run_id     TEXT NOT NULL REFERENCES runs(id),
-        role       TEXT NOT NULL,
-        content    TEXT NOT NULL,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE TABLE IF NOT EXISTS reports (
-        id           INTEGER PRIMARY KEY AUTOINCREMENT,
-        run_id       TEXT NOT NULL REFERENCES runs(id),
-        province     TEXT,
-        municipality TEXT,
-        slug         TEXT NOT NULL UNIQUE,
-        markdown     TEXT NOT NULL,
-        file_path    TEXT,
-        created_at   DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE TABLE IF NOT EXISTS kb_docs (
-        id              INTEGER PRIMARY KEY AUTOINCREMENT,
-        municipality_id INTEGER NOT NULL REFERENCES municipalities(id),
-        province        TEXT NOT NULL,
-        file_path       TEXT NOT NULL,
-        run_id          TEXT NOT NULL,
-        generated_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
-        is_current      INTEGER NOT NULL DEFAULT 1
-    );
-    CREATE INDEX IF NOT EXISTS idx_kb_docs_current
-        ON kb_docs(province, municipality_id, is_current);
-    """
+    schema = POSTGRES_SCHEMA if _is_postgres() else SQLITE_SCHEMA
     conn = _get_conn()
     try:
-        conn.executescript(schema)
+        _executescript(conn, schema)
         conn.commit()
     except Exception as e:
         logger.warning(f"db_store._create_schema failed: {e}")
@@ -125,7 +255,11 @@ def _create_schema() -> None:
 
 
 def _migrate() -> None:
-    """Add missing columns to tables if not present (idempotent)."""
+    """Incremental migrations for pre-existing local SQLite DBs (idempotent).
+    Not needed for Postgres: POSTGRES_SCHEMA above is already the final shape,
+    since Supabase databases are seeded fresh (see scripts/seed_postgres.py)."""
+    if _is_postgres():
+        return
     conn = _get_conn()
     try:
         conn.execute("ALTER TABLE web_intel_cache ADD COLUMN web_score REAL")
@@ -144,6 +278,23 @@ def _migrate() -> None:
             logger.info(f"db_store: added {col} column to run_results")
         except Exception:
             pass
+    try:
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(chat_messages)").fetchall()}
+        if cols and "conversation_id" not in cols:
+            conn.execute("DROP TABLE chat_messages")
+            conn.execute("""
+                CREATE TABLE chat_messages (
+                    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                    conversation_id TEXT NOT NULL REFERENCES conversations(id),
+                    role            TEXT NOT NULL,
+                    content         TEXT NOT NULL,
+                    created_at      DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            conn.commit()
+            logger.info("db_store: migrated chat_messages to conversation_id schema")
+    except Exception as e:
+        logger.warning(f"db_store: chat_messages migration check failed: {e}")
     conn.close()
 
 
@@ -157,10 +308,17 @@ except Exception as e:
 def create_run(run_id: str, location: str, province: str) -> None:
     conn = _get_conn()
     try:
-        conn.execute(
-            "INSERT OR IGNORE INTO runs (id, location, province, status) VALUES (?, ?, ?, 'running')",
-            (run_id, location, province),
-        )
+        if _is_postgres():
+            _execute(conn,
+                "INSERT INTO runs (id, location, province, status) VALUES (?, ?, ?, 'running') "
+                "ON CONFLICT (id) DO NOTHING",
+                (run_id, location, province),
+            )
+        else:
+            _execute(conn,
+                "INSERT OR IGNORE INTO runs (id, location, province, status) VALUES (?, ?, ?, 'running')",
+                (run_id, location, province),
+            )
         conn.commit()
     except Exception as e:
         logger.error(f"db_store.create_run failed: {e}")
@@ -171,7 +329,7 @@ def create_run(run_id: str, location: str, province: str) -> None:
 def complete_run(run_id: str, top_targets: list) -> None:
     conn = _get_conn()
     try:
-        conn.execute(
+        _execute(conn,
             "UPDATE runs SET status='done', completed_at=? WHERE id=?",
             (datetime.now(timezone.utc).isoformat(), run_id),
         )
@@ -179,29 +337,38 @@ def complete_run(run_id: str, top_targets: list) -> None:
             muni_name = t.get("municipality", "")
             province = t.get("province", "")
             region = t.get("region", "")
-            # Ensure municipality exists so load_run JOIN can recover the name
             if muni_name:
-                conn.execute(
-                    """INSERT OR IGNORE INTO municipalities
-                       (name, province, region, lat, lon, area_km2, population, income_class)
-                       VALUES (?, ?, ?, ?, ?, NULL, ?, ?)""",
-                    (muni_name, province, region,
-                     t.get("lat"), t.get("lon"),
-                     t.get("population"), t.get("income_class")),
-                )
-                # Backfill coords for rows inserted without them (prior runs)
+                if _is_postgres():
+                    _execute(conn,
+                        """INSERT INTO municipalities
+                           (name, province, region, lat, lon, area_km2, population, income_class)
+                           VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
+                           ON CONFLICT (name, province) DO NOTHING""",
+                        (muni_name, province, region,
+                         t.get("lat"), t.get("lon"),
+                         t.get("population"), t.get("income_class")),
+                    )
+                else:
+                    _execute(conn,
+                        """INSERT OR IGNORE INTO municipalities
+                           (name, province, region, lat, lon, area_km2, population, income_class)
+                           VALUES (?, ?, ?, ?, ?, NULL, ?, ?)""",
+                        (muni_name, province, region,
+                         t.get("lat"), t.get("lon"),
+                         t.get("population"), t.get("income_class")),
+                    )
                 if t.get("lat") and t.get("lon"):
-                    conn.execute(
+                    _execute(conn,
                         """UPDATE municipalities SET lat=?, lon=?
                            WHERE name=? AND province=? AND (lat IS NULL OR lon IS NULL)""",
                         (t["lat"], t["lon"], muni_name, province),
                     )
-            row = conn.execute(
+            row = _execute(conn,
                 "SELECT id FROM municipalities WHERE name=? AND province=?",
                 (muni_name, province),
             ).fetchone()
             muni_id = row["id"] if row else None
-            conn.execute(
+            _execute(conn,
                 """INSERT INTO run_results
                    (run_id, municipality_id, geo_score, web_score, final_score,
                     tier, assessment, opportunities, risks,
@@ -228,7 +395,7 @@ def complete_run(run_id: str, top_targets: list) -> None:
 def fail_run(run_id: str, error: str) -> None:
     conn = _get_conn()
     try:
-        conn.execute(
+        _execute(conn,
             "UPDATE runs SET status='failed', completed_at=?, error=? WHERE id=?",
             (datetime.now(timezone.utc).isoformat(), error, run_id),
         )
@@ -249,12 +416,23 @@ def save_report(
     slug = f"{province}_{run_id}".lower().replace(" ", "_").replace(",", "")
     conn = _get_conn()
     try:
-        conn.execute(
-            """INSERT OR REPLACE INTO reports
-               (run_id, province, municipality, slug, markdown, file_path)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (run_id, province, municipality, slug, markdown, file_path),
-        )
+        if _is_postgres():
+            _execute(conn,
+                """INSERT INTO reports (run_id, province, municipality, slug, markdown, file_path)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (slug) DO UPDATE SET
+                       run_id=EXCLUDED.run_id, province=EXCLUDED.province,
+                       municipality=EXCLUDED.municipality, markdown=EXCLUDED.markdown,
+                       file_path=EXCLUDED.file_path""",
+                (run_id, province, municipality, slug, markdown, file_path),
+            )
+        else:
+            _execute(conn,
+                """INSERT OR REPLACE INTO reports
+                   (run_id, province, municipality, slug, markdown, file_path)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (run_id, province, municipality, slug, markdown, file_path),
+            )
         conn.commit()
     except Exception as e:
         logger.error(f"db_store.save_report failed: {e}")
@@ -262,14 +440,30 @@ def save_report(
         conn.close()
 
 
-def save_chat_message(run_id: str, role: str, content: str) -> None:
-    if not run_id:
+def create_conversation(conversation_id: str) -> None:
+    conn = _get_conn()
+    try:
+        if _is_postgres():
+            _execute(conn,
+                "INSERT INTO conversations (id) VALUES (?) ON CONFLICT (id) DO NOTHING",
+                (conversation_id,))
+        else:
+            _execute(conn, "INSERT OR IGNORE INTO conversations (id) VALUES (?)", (conversation_id,))
+        conn.commit()
+    except Exception as e:
+        logger.error(f"db_store.create_conversation failed: {e}")
+    finally:
+        conn.close()
+
+
+def save_chat_message(conversation_id: str, role: str, content: str) -> None:
+    if not conversation_id:
         return
     conn = _get_conn()
     try:
-        conn.execute(
-            "INSERT INTO chat_messages (run_id, role, content) VALUES (?, ?, ?)",
-            (run_id, role, content),
+        _execute(conn,
+            "INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, ?, ?)",
+            (conversation_id, role, content),
         )
         conn.commit()
     except Exception as e:
@@ -278,12 +472,12 @@ def save_chat_message(run_id: str, role: str, content: str) -> None:
         conn.close()
 
 
-def load_chat_history(run_id: str) -> list[dict]:
+def load_chat_history(conversation_id: str) -> list[dict]:
     conn = _get_conn()
     try:
-        rows = conn.execute(
-            "SELECT role, content FROM chat_messages WHERE run_id=? ORDER BY created_at",
-            (run_id,),
+        rows = _execute(conn,
+            "SELECT role, content FROM chat_messages WHERE conversation_id=? ORDER BY created_at",
+            (conversation_id,),
         ).fetchall()
         return [{"role": r["role"], "content": r["content"]} for r in rows]
     except Exception as e:
@@ -296,7 +490,7 @@ def load_chat_history(run_id: str) -> list[dict]:
 def list_runs(limit: int = 1000) -> list[dict]:
     conn = _get_conn()
     try:
-        rows = conn.execute(
+        rows = _execute(conn,
             """
             SELECT r.id, r.location, r.province, r.status, r.created_at,
                    COUNT(rr.id) AS target_count,
@@ -324,10 +518,10 @@ def list_runs(limit: int = 1000) -> list[dict]:
 def load_run(run_id: str) -> dict | None:
     conn = _get_conn()
     try:
-        run_row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+        run_row = _execute(conn, "SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
         if not run_row:
             return None
-        result_rows = conn.execute(
+        result_rows = _execute(conn,
             """SELECT rr.geo_score, rr.web_score, rr.final_score, rr.tier,
                       rr.assessment, rr.opportunities, rr.risks,
                       rr.solar_irradiance, rr.solar_yield_kwh, rr.pop_density,
@@ -383,7 +577,7 @@ def load_run(run_id: str) -> dict | None:
                     },
                 })
         geo_geojson = json.dumps({"type": "FeatureCollection", "features": geojson_features}) if geojson_features else None
-        report_row = conn.execute(
+        report_row = _execute(conn,
             "SELECT markdown, file_path FROM reports WHERE run_id=? LIMIT 1",
             (run_id,),
         ).fetchone()
@@ -407,7 +601,7 @@ def load_run(run_id: str) -> dict | None:
 def list_reports() -> list[dict]:
     conn = _get_conn()
     try:
-        rows = conn.execute(
+        rows = _execute(conn,
             "SELECT id, slug, province, municipality, markdown FROM reports ORDER BY created_at DESC",
         ).fetchall()
         return [dict(r) for r in rows]
@@ -421,7 +615,7 @@ def list_reports() -> list[dict]:
 def get_municipality_id(name: str, province: str) -> int | None:
     conn = _get_conn()
     try:
-        row = conn.execute(
+        row = _execute(conn,
             "SELECT id FROM municipalities WHERE name=? AND province=?",
             (name, province),
         ).fetchone()
@@ -451,7 +645,7 @@ def get_latest_scored_municipalities() -> list[dict]:
 
     conn = _get_conn()
     try:
-        geo_rows = conn.execute(
+        geo_rows = _execute(conn,
             """SELECT m.id AS municipality_id, m.name, m.province, m.region,
                       m.lat, m.lon, m.population, m.income_class,
                       g.geo_score, g.computed_at AS geo_computed_at
@@ -459,7 +653,7 @@ def get_latest_scored_municipalities() -> list[dict]:
                LEFT JOIN geo_scores g ON g.municipality_id = m.id"""
         ).fetchall()
 
-        current_rows = conn.execute(
+        current_rows = _execute(conn,
             """SELECT rr.municipality_id, rr.final_score, rr.web_score, rr.tier,
                       rr.assessment, rr.opportunities, rr.risks, r.completed_at,
                       rr.solar_irradiance, rr.solar_yield_kwh, rr.pop_density
@@ -515,16 +709,16 @@ def register_kb_doc(municipality_id: int, province: str, file_path: str, run_id:
     conn = _get_conn()
     try:
         superseded = [
-            r["file_path"] for r in conn.execute(
+            r["file_path"] for r in _execute(conn,
                 "SELECT file_path FROM kb_docs WHERE municipality_id=? AND is_current=1",
                 (municipality_id,),
             ).fetchall()
         ]
-        conn.execute(
+        _execute(conn,
             "UPDATE kb_docs SET is_current=0 WHERE municipality_id=? AND is_current=1",
             (municipality_id,),
         )
-        conn.execute(
+        _execute(conn,
             "INSERT INTO kb_docs (municipality_id, province, file_path, run_id) VALUES (?,?,?,?)",
             (municipality_id, province, file_path, run_id),
         )
@@ -549,7 +743,7 @@ def get_current_kb_docs(province: str | None = None, municipality_id: int | None
         if municipality_id is not None:
             query += " AND municipality_id=?"
             params.append(municipality_id)
-        return [dict(r) for r in conn.execute(query, params).fetchall()]
+        return [dict(r) for r in _execute(conn, query, params).fetchall()]
     except Exception as e:
         logger.error(f"db_store.get_current_kb_docs failed: {e}")
         return []
@@ -561,7 +755,7 @@ def get_latest_report_for_province(province: str) -> dict | None:
     """Most recently created report row for a province, or None."""
     conn = _get_conn()
     try:
-        row = conn.execute(
+        row = _execute(conn,
             """SELECT markdown, file_path, created_at FROM reports
                WHERE province = ? ORDER BY created_at DESC LIMIT 1""",
             (province,),
@@ -579,7 +773,7 @@ def latest_assessment_time_for_province(province: str) -> str | None:
     municipalities, or None if none are assessed yet. Used to detect a stale report."""
     conn = _get_conn()
     try:
-        row = conn.execute(
+        row = _execute(conn,
             """SELECT MAX(r.completed_at) AS latest
                FROM run_results rr
                JOIN runs r ON r.id = rr.run_id AND r.status = 'done'
@@ -604,7 +798,7 @@ def get_score_breakdown(municipality_id: int) -> dict | None:
     in the UI. Returns None if the municipality has no geo_scores row yet."""
     conn = _get_conn()
     try:
-        geo_row = conn.execute(
+        geo_row = _execute(conn,
             """SELECT g.solar_irradiance, g.solar_norm, g.income_score,
                       g.pop_density, g.pop_density_norm, g.geo_score,
                       m.income_class
@@ -615,7 +809,7 @@ def get_score_breakdown(municipality_id: int) -> dict | None:
         if geo_row is None:
             return None
 
-        web_row = conn.execute(
+        web_row = _execute(conn,
             """SELECT business_count, avg_price_level, places_data, web_score
                FROM web_intel_cache WHERE municipality_id = ?""",
             (municipality_id,),

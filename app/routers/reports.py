@@ -4,6 +4,8 @@ GET /provinces/{province}/report, GET /provinces/{province}/report/download
 report is regenerated on read if a municipality's assessment in that province
 is newer than the report itself.
 """
+import re
+
 from fastapi import APIRouter, HTTPException, Response
 
 from app.db import store as db_store
@@ -11,6 +13,12 @@ from app.services.report_gen import regenerate_province_report
 from app.models.report import ProvinceReport
 
 router = APIRouter()
+
+
+def _filename_safe(value: str) -> str:
+    """Collapse whitespace/punctuation (e.g. "City of Cebu (Not a Province)")
+    into filename-safe underscores."""
+    return re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9]+", "_", value)).strip("_")
 
 
 def _current_report(province: str) -> dict | None:
@@ -37,7 +45,7 @@ def download_province_report(province: str):
     report = _current_report(province)
     if report is None:
         raise HTTPException(status_code=404, detail=f"No report available yet for {province!r}.")
-    filename = f"{province}_report.md"
+    filename = f"{_filename_safe(province)}_Solar_Opportunity_Report.md"
     return Response(
         content=report["markdown"],
         media_type="text/markdown",

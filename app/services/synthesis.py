@@ -46,12 +46,10 @@ Web Intelligence (Google Places + Tavily):
 
 Using your knowledge of {municipality}, {province} and the data above:
 1. Write a 2-3 sentence assessment grounded in what you know about this specific place.
-2. Rate confidence: HIGH / MEDIUM / LOW
-3. Identify one concrete opportunity and one real risk specific to this municipality.
+2. Identify one concrete opportunity and one real risk specific to this municipality.
 
 Respond in this exact format:
 ASSESSMENT: <2-3 sentence assessment referencing the specific municipality>
-CONFIDENCE: <HIGH|MEDIUM|LOW>
 OPPORTUNITY: <specific opportunity for {municipality}>
 RISK: <specific risk for {municipality}>
 """
@@ -103,7 +101,6 @@ def synthesize_municipality(
 
         return {
             "assessment": lines.get("ASSESSMENT", ""),
-            "confidence": lines.get("CONFIDENCE", "MEDIUM"),
             "opportunity": lines.get("OPPORTUNITY", ""),
             "risk": lines.get("RISK", ""),
         }
@@ -112,7 +109,6 @@ def synthesize_municipality(
         logger.warning(f"Claude synthesis failed for {municipality}: {e}")
         return {
             "assessment": "Synthesis unavailable.",
-            "confidence": "LOW",
             "opportunity": "",
             "risk": "",
         }
@@ -151,3 +147,18 @@ def compute_final_score(geo: dict, intel: dict) -> tuple[float, float]:
 
     final = round(config.FINAL_GEO_WEIGHT * geo_score + config.FINAL_WEB_WEIGHT * web_score, 4)
     return final, round(web_score, 4)
+
+
+def tier_of(final_score: float | None) -> str | None:
+    """
+    The single source of truth for tier labeling — every surface (DB storage,
+    chat tools, reports, frontend) must derive tier from final_score via this
+    function rather than computing its own thresholds or asking the LLM.
+    """
+    if final_score is None:
+        return None
+    if final_score >= 0.65:
+        return "HIGH"
+    if final_score >= 0.35:
+        return "MEDIUM"
+    return "LOW"

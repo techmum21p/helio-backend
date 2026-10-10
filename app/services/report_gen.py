@@ -22,7 +22,7 @@ from loguru import logger
 from app import config
 from app.db import store as db_store
 
-client = anthropic.Anthropic(api_key=config.XIAOMI_API_KEY, base_url=config.XIAOMI_BASE_URL)
+client = anthropic.Anthropic(api_key=config.LLM_API_KEY, base_url=config.LLM_BASE_URL)
 
 
 REPORT_PROMPT = """You are writing a solar installation market intelligence report for a small business owner in the Philippines.

@@ -1,7 +1,7 @@
 """
 Ported from ../../../helio/agents/chatbot.py — chat() / _agent_loop() /
 _toolless_fallback() / detect_municipality_id(), the tool-use agent loop
-against the Xiaomi/Anthropic-compatible gateway.
+against an Anthropic-compatible gateway.
 
 Not ported: update_kb_node — a LangGraph pipeline node (agents/chatbot.py,
 wired only in graph/pipeline.py and root pipeline.py, both offline-only, not
@@ -17,7 +17,7 @@ import anthropic
 from app import config
 from app.services.chat_tools import TOOLS, execute_tool
 
-client = anthropic.Anthropic(api_key=config.XIAOMI_API_KEY, base_url=config.XIAOMI_BASE_URL)
+client = anthropic.Anthropic(api_key=config.LLM_API_KEY, base_url=config.LLM_BASE_URL)
 
 
 def detect_municipality_id(message: str, municipalities: list[dict]) -> int | None:

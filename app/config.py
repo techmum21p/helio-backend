@@ -21,9 +21,11 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# LLM (Xiaomi MiMo via Anthropic-compatible gateway)
-XIAOMI_API_KEY = os.getenv("XIAOMI_TOKEN_PLAN_KEY")
-XIAOMI_BASE_URL = "https://token-plan-sgp.xiaomimimo.com/anthropic"
+# LLM — any Anthropic-compatible endpoint (Xiaomi MiMo, LiteLLM, OpenRouter...).
+# Provider details live in .env / the deploy environment, never in code.
+# XIAOMI_TOKEN_PLAN_KEY is the legacy name for the key, still honored as a fallback.
+LLM_API_KEY = os.getenv("LLM_API_KEY") or os.getenv("XIAOMI_TOKEN_PLAN_KEY")
+LLM_BASE_URL = os.getenv("LLM_BASE_URL")
 
 # Paths — backend/ is the app root (one level up from this file's app/ package)
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
@@ -38,9 +40,10 @@ HELIO_DB = BACKEND_ROOT / "data" / "helio.db"
 for d in [KB_REPORTS, KB_INTEL, REPORTS_DIR]:
     d.mkdir(parents=True, exist_ok=True)
 
-# Model config
-REPORT_MODEL = os.getenv("REPORT_MODEL", "mimo-v2.5")
-CHATBOT_MODEL = os.getenv("CHATBOT_MODEL", "mimo-v2.5")
+# Model config — names live in .env / the deploy environment, never in code.
+# No defaults on purpose: a missing value fails loudly at the API call.
+REPORT_MODEL = os.getenv("REPORT_MODEL")
+CHATBOT_MODEL = os.getenv("CHATBOT_MODEL")
 
 # Scoring weights (must sum to 1.0)
 WEIGHTS = {

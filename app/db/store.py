@@ -6,6 +6,8 @@ or to Postgres (Supabase) in production when DATABASE_URL is set.
 import json
 import os
 import sqlite3
+import threading
+import time
 from datetime import datetime, timezone
 from loguru import logger
 
@@ -18,11 +20,102 @@ def _is_postgres() -> bool:
     return bool(DATABASE_URL)
 
 
+# --- Postgres connection pool -------------------------------------------
+# Opening a Supabase pooler connection takes seconds, so each request must not
+# pay that per store call. Connections are checked out exclusively and returned
+# by close(), so the existing `conn = _get_conn() ... conn.close()` call sites
+# need no changes. Sized under the Supabase free-tier pooler's client limit.
+_POOL_MAX = int(os.getenv("DB_POOL_MAX", "8"))
+_POOL_WAIT_SECONDS = 30
+_PING_IF_IDLE_SECONDS = 20  # revalidate connections the pooler may have dropped
+
+_pool_lock = threading.Lock()
+_pool_idle: list[tuple] = []  # (raw_conn, last_used_monotonic), most recent last
+_pool_slots = threading.BoundedSemaphore(_POOL_MAX)
+
+
+class _PooledConnection:
+    """Delegates to a psycopg2 connection; close() returns it to the pool."""
+
+    def __init__(self, raw):
+        self._raw = raw
+        self._returned = False
+
+    def __getattr__(self, name):
+        return getattr(self._raw, name)
+
+    def close(self) -> None:
+        if self._returned:
+            return
+        self._returned = True
+        _pool_release(self._raw)
+
+
+def _pg_connect():
+    import psycopg2
+    import psycopg2.extras
+    return psycopg2.connect(
+        DATABASE_URL,
+        cursor_factory=psycopg2.extras.RealDictCursor,
+        connect_timeout=15,
+        keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3,
+    )
+
+
+def _pool_is_alive(raw, last_used: float) -> bool:
+    if raw.closed:
+        return False
+    if time.monotonic() - last_used < _PING_IF_IDLE_SECONDS:
+        return True
+    try:
+        cur = raw.cursor()
+        cur.execute("SELECT 1")
+        cur.fetchall()
+        raw.rollback()
+        return True
+    except Exception:
+        return False
+
+
+def _pool_acquire() -> _PooledConnection:
+    if not _pool_slots.acquire(timeout=_POOL_WAIT_SECONDS):
+        raise RuntimeError("Timed out waiting for a free database connection.")
+    try:
+        while True:
+            with _pool_lock:
+                entry = _pool_idle.pop() if _pool_idle else None
+            if entry is None:
+                return _PooledConnection(_pg_connect())
+            raw, last_used = entry
+            if _pool_is_alive(raw, last_used):
+                return _PooledConnection(raw)
+            try:
+                raw.close()
+            except Exception:
+                pass
+    except BaseException:
+        _pool_slots.release()
+        raise
+
+
+def _pool_release(raw) -> None:
+    try:
+        if not raw.closed:
+            raw.rollback()  # never hand back an open/aborted transaction
+            with _pool_lock:
+                _pool_idle.append((raw, time.monotonic()))
+    except Exception:
+        try:
+            raw.close()
+        except Exception:
+            pass
+    finally:
+        _pool_slots.release()
+
+
 def _get_conn():
     if _is_postgres():
-        import psycopg2
-        import psycopg2.extras
-        return psycopg2.connect(DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor)
+        return _pool_acquire()
     conn = sqlite3.connect(str(config.HELIO_DB))
     conn.row_factory = sqlite3.Row
     return conn
@@ -849,15 +942,19 @@ def get_score_breakdown(municipality_id: int) -> dict | None:
             (municipality_id,),
         ).fetchone()
 
-        current = next(
-            (r for r in get_latest_scored_municipalities() if r["municipality_id"] == municipality_id),
-            None,
-        )
     except Exception as e:
         logger.error(f"db_store.get_score_breakdown failed: {e}")
         return None
     finally:
         conn.close()
+
+    # Looked up after conn is released: get_latest_scored_municipalities() checks
+    # out its own pooled connection, and holding one while waiting for a second
+    # can exhaust the pool under concurrent requests.
+    current = next(
+        (r for r in get_latest_scored_municipalities() if r["municipality_id"] == municipality_id),
+        None,
+    )
 
     income_norm = (geo_row["income_score"] - 1) / 5.0 if geo_row["income_score"] else 0.0
     breakdown = {

@@ -12,10 +12,16 @@ file that imports app.db.store at module scope, since pytest imports all
 test modules during collection, before any fixture (even session-scoped)
 executes.
 """
+import os
 import tempfile
 from pathlib import Path
 
 from app import config
+
+# config.py runs load_dotenv(), so a developer's DATABASE_URL (Supabase) would
+# otherwise be picked up by app.db.store and the suite would write to the real
+# Postgres. Tests are SQLite-only; the dialect tests set it explicitly.
+os.environ.pop("DATABASE_URL", None)
 
 _session_db_dir = Path(tempfile.mkdtemp(prefix="helio_test_db_"))
 config.HELIO_DB = _session_db_dir / "helio.db"

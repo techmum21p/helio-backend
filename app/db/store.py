@@ -775,6 +775,12 @@ def get_current_kb_docs(province: str | None = None, municipality_id: int | None
         conn.close()
 
 
+def _ts_str(value) -> str | None:
+    """Postgres returns TIMESTAMP columns as datetime; SQLite returns text.
+    Normalise to the SQLite text form so callers compare/serialise one type."""
+    return None if value is None else str(value)
+
+
 def get_latest_report_for_province(province: str) -> dict | None:
     """Most recently created report row for a province, or None."""
     conn = _get_conn()
@@ -784,7 +790,11 @@ def get_latest_report_for_province(province: str) -> dict | None:
                WHERE province = ? ORDER BY created_at DESC LIMIT 1""",
             (province,),
         ).fetchone()
-        return dict(row) if row else None
+        if not row:
+            return None
+        report = dict(row)
+        report["created_at"] = _ts_str(report["created_at"])
+        return report
     except Exception as e:
         logger.error(f"db_store.get_latest_report_for_province failed: {e}")
         return None
@@ -808,7 +818,7 @@ def latest_assessment_time_for_province(province: str) -> str | None:
                  AND r.completed_at >= g.computed_at""",
             (province,),
         ).fetchone()
-        return row["latest"] if row else None
+        return _ts_str(row["latest"]) if row else None
     except Exception as e:
         logger.error(f"db_store.latest_assessment_time_for_province failed: {e}")
         return None

@@ -2,17 +2,17 @@
 
 **Province:** Nueva Vizcaya  
 **Region:** Region II (Cagayan Valley)  
-**Income Class:** 5th (1st=highest, 6th=lowest)  
-**Estimated Population:** 64,191  
-**Urban/Rural:** Urban
+**Income Class:** 1st (1st=highest, 6th=lowest)  
+**Estimated Population:** 25,306  
+**Urban/Rural:** Rural
 
 ## Opportunity Score
 | Metric | Value |
 |--------|-------|
-| Final Score | 0.361 |
+| Final Score | 0.546 |
 | Tier | **MEDIUM** |
-| Geo Score | 0.259 |
-| Est. Annual Solar Yield | 1,514 kWh/kWp |
+| Geo Score | 0.524 |
+| Est. Annual Solar Yield | 1,315 kWh/kWp |
 
 ## Commercial Activity (Google Places)
 - Businesses found nearby: **20**
@@ -21,11 +21,11 @@
 - Average price level: 0/4
 
 ## AI Assessment
-Quezon, Nueva Vizcaya presents a modest solar market opportunity, benefiting from decent solar irradiance (1,514 kWh/kWp/year) suitable for installations, but significantly constrained by its small population and low-income classification. The limited number of commercial anchors (only 1) and low average business price level suggest a small-scale, price-sensitive market primarily driven by basic needs rather than premium services. Economic news points to provincial growth, but this appears nascent and not yet translating into strong local purchasing power for solar investments.
+Quezon, Nueva Vizcaya presents a mixed profile: its 1st-class income classification indicates strong local economic capacity, but its very low solar irradiance score (0.06) is a significant natural constraint for solar energy generation compared to other Philippine municipalities. The rural setting with a modest population and only one identified commercial anchor suggests limited immediate demand from dense urban or industrial loads.
 
-**Key Opportunity:** Targeting municipal buildings, schools, or the small commercial center (the 1 anchor) with rooftop solar or solar-powered water pumps, leveraging its urban designation and the potential for public-sector-led adoption to build initial market presence.
+**Key Opportunity:** Target the relatively affluent agricultural sector and farm-based enterprises common in the Cagayan Valley, offering solar solutions for irrigation pumps, post-harvest processing facilities, and farm residencies, leveraging the high income score to support premium financing or leasing models despite the lower solar yield.
 
-**Key Risk:** The very low income score (0.20) and 5th-class classification indicate severely constrained household and business budgets, making residential solar financing difficult and limiting the potential for private sector-led, large-scale installations.
+**Key Risk:** The primary risk is the municipality's fundamentally poor solar resource (estimated 1,315 kWh/kWp/year), which severely undermines the energy output and financial ROI of any installation, potentially making projects uncompetitive against grid power or other renewables like hydro, which is more prevalent in the region.
 
 ## Web Intelligence
 **Economic Activity:**

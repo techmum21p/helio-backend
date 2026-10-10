@@ -2,17 +2,17 @@
 
 **Province:** La Union  
 **Region:** Region I (Ilocos Region)  
-**Income Class:** 3rd (1st=highest, 6th=lowest)  
-**Estimated Population:** 58,572  
-**Urban/Rural:** Urban
+**Income Class:** 4th (1st=highest, 6th=lowest)  
+**Estimated Population:** 9,121  
+**Urban/Rural:** Rural
 
 ## Opportunity Score
 | Metric | Value |
 |--------|-------|
-| Final Score | 0.527 |
+| Final Score | 0.448 |
 | Tier | **MEDIUM** |
-| Geo Score | 0.474 |
-| Est. Annual Solar Yield | 1,554 kWh/kWp |
+| Geo Score | 0.360 |
+| Est. Annual Solar Yield | 1,473 kWh/kWp |
 
 ## Commercial Activity (Google Places)
 - Businesses found nearby: **20**
@@ -21,11 +21,11 @@
 - Average price level: 0/4
 
 ## AI Assessment
-Burgos, La Union shows a developing solar market with above-average commercial activity and income, supported by active large-scale solar project development in the broader area (evidenced by the Burgos Solar news). However, its relatively low population density limits the residential customer base, focusing the opportunity on commercial and industrial clients.
+Burgos, La Union, is a small, rural 4th-class municipality with moderate solar potential (0.51 score) but a low population and income base, limiting immediate large-scale commercial demand. However, its location in the Ilocos Region, an area seeing broader renewable energy momentum in Northern Luzon, presents a foundation for targeted, community-level solar adoption rather than large anchor projects.
 
-**Key Opportunity:** Target the existing commercial/industrial anchors and the active renewable energy development ecosystem in the area for large-scale rooftop or ground-mount solar installations.
+**Key Opportunity:** Given its rural, agricultural character, there is a concrete opportunity to target solar-powered irrigation systems and post-harvest facilities for local farmers, potentially through cooperative models or municipal partnerships, which could provide reliable energy and reduce operational costs in the farming sector.
 
-**Key Risk:** The market may become crowded, as the web intelligence indicates multiple renewable energy corporations are active in the region, potentially leading to increased competition for viable large-scale sites and customers.
+**Key Risk:** The primary risk is the very low local economic activity and income classification (0.40 score), indicated by the minimal price level of businesses and lack of commercial anchors, which could severely constrain the customer base's ability to finance and sustain solar panel investments without significant external subsidies or financing programs.
 
 ## Web Intelligence
 **Economic Activity:**

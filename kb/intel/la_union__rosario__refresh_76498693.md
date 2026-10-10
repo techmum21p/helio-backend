@@ -2,17 +2,17 @@
 
 **Province:** La Union  
 **Region:** Region I (Ilocos Region)  
-**Income Class:** 5th (1st=highest, 6th=lowest)  
-**Estimated Population:** 48,379  
-**Urban/Rural:** Rural
+**Income Class:** 1st (1st=highest, 6th=lowest)  
+**Estimated Population:** 58,797  
+**Urban/Rural:** Urban
 
 ## Opportunity Score
 | Metric | Value |
 |--------|-------|
-| Final Score | 0.405 |
-| Tier | **MEDIUM** |
-| Geo Score | 0.218 |
-| Est. Annual Solar Yield | 1,464 kWh/kWp |
+| Final Score | 0.751 |
+| Tier | **HIGH** |
+| Geo Score | 0.712 |
+| Est. Annual Solar Yield | 1,465 kWh/kWp |
 
 ## Commercial Activity (Google Places)
 - Businesses found nearby: **20**
@@ -21,11 +21,11 @@
 - Average price level: 2.0/4
 
 ## AI Assessment
-Rosario, La Union, presents a niche market focused on commercial and agricultural solar adoption rather than residential, given its rural, 5th-class income status and very low population score. The moderate solar irradiance, combined with existing commercial anchors and positive national trends for business/industrial PV, suggests the most viable customers are the local public market vendors, small warehouses, and surrounding farms seeking to offset electricity costs.
+Rosario, La Union's status as a 1st-class urban municipality with the highest income score in the dataset strongly positions it for premium solar solutions. Its robust commercial activity, evidenced by well-rated businesses and anchor establishments, suggests high daytime electricity demand that solar PV can offset, aligning with national trends of businesses adopting commercial systems.
 
-**Key Opportunity:** Target the identified commercial/industrial anchors (e.g., public market, warehouses) and nearby agricultural farms with commercial PV systems to reduce daytime peak demand and operational costs, leveraging the growing national trend cited in the news.
+**Key Opportunity:** Target the five commercial/industrial anchors (malls, factories, warehouses) with tailored rooftop or ground-mounted solar systems to reduce their peak demand charges and capitalize on their established high-traffic locations for visible corporate sustainability branding.
 
-**Key Risk:** The municipality's low income classification and rural nature may severely limit financing options for local businesses, making project feasibility highly dependent on securing third-party financing or favorable government subsidies.
+**Key Risk:** Despite strong economic indicators, the moderate solar irradiance score (0.49) means the municipality receives less optimal sunlight compared to other regions in the country, which could slightly lengthen the payback period for potential customers and require more precise system design and savings calculations.
 
 ## Web Intelligence
 **Economic Activity:**

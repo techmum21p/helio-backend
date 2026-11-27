@@ -6,6 +6,9 @@ pydantic>=2.0.0
 # LLM (Xiaomi MiMo via Anthropic-compatible gateway)
 anthropic>=0.40.0
 
+# Database (Postgres in production via DATABASE_URL; SQLite fallback for local dev)
+psycopg2-binary>=2.9.9
+
 # Utils
 python-dotenv>=1.0.0
 loguru>=0.7.0

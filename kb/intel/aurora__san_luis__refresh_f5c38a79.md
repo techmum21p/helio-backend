@@ -3,16 +3,16 @@
 **Province:** Aurora  
 **Region:** Region III (Central Luzon)  
 **Income Class:** 1st (1st=highest, 6th=lowest)  
-**Estimated Population:** 83,342  
-**Urban/Rural:** Urban
+**Estimated Population:** 30,342  
+**Urban/Rural:** Rural
 
 ## Opportunity Score
 | Metric | Value |
 |--------|-------|
-| Final Score | 0.671 |
+| Final Score | 0.636 |
 | Tier | **MEDIUM** |
-| Geo Score | 0.713 |
-| Est. Annual Solar Yield | 1,635 kWh/kWp |
+| Geo Score | 0.663 |
+| Est. Annual Solar Yield | 1,470 kWh/kWp |
 
 ## Commercial Activity (Google Places)
 - Businesses found nearby: **20**
@@ -21,11 +21,11 @@
 - Average price level: 0/4
 
 ## AI Assessment
-San Luis, Aurora presents as an affluent municipality with strong income fundamentals and above-average solar irradiance, making it a high-value market for premium solar solutions. The presence of an active local government, ongoing provincial development projects (as seen in the PDIP resolution), and documented prior residential solar installations indicate a receptive environment. However, its relatively small, urbanized population and lack of large commercial anchors suggest a primary focus on high-end residential and small business clientele rather than industrial-scale projects.
+San Luis, Aurora is a high-income (1st class) but low-population rural municipality, indicating a small but potentially affluent customer base with strong purchasing power. Its moderate solar irradiance and existing residential installations in Poblacion 2 demonstrate local feasibility and early market validation, while the provincial government's large-scale investment programs signal an environment conducive to infrastructure projects.
 
-**Key Opportunity:** Target the growing number of affluent homeowners and resort properties near Baler for premium, hybrid solar-plus-storage systems, leveraging the area's high irradiance and the existing solar awareness indicated by recent installations.
+**Key Opportunity:** Target the municipality's affluent homeowners and emerging tourism/resort sector (evidenced by property listings for beachfront resorts near Baler) for premium, hybrid on/off-grid solar systems, leveraging the demonstrated success of similar installations and the area's reliable (though not exceptional) solar resources.
 
-**Key Risk:** The limited population size and absence of major commercial or industrial anchors create a relatively small total addressable market, which could cap growth potential if the company's model relies on high volume.
+**Key Risk:** The very low population density (score: 0.19) and complete absence of commercial/industrial anchors severely limit the addressable market size, making it difficult to achieve scale and potentially restricting sales primarily to high-net-worth individuals rather than a broad base.
 
 ## Web Intelligence
 **Economic Activity:**

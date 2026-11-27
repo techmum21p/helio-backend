@@ -1,7 +1,7 @@
 """
 Ported from ../../../helio/agents/chatbot.py — chat() / _agent_loop() /
 _toolless_fallback() / detect_municipality_id(), the tool-use agent loop
-against the Xiaomi/Anthropic-compatible gateway.
+against an Anthropic-compatible gateway.
 
 Not ported: update_kb_node — a LangGraph pipeline node (agents/chatbot.py,
 wired only in graph/pipeline.py and root pipeline.py, both offline-only, not
@@ -17,7 +17,7 @@ import anthropic
 from app import config
 from app.services.chat_tools import TOOLS, execute_tool
 
-client = anthropic.Anthropic(api_key=config.XIAOMI_API_KEY, base_url=config.XIAOMI_BASE_URL)
+client = anthropic.Anthropic(api_key=config.LLM_API_KEY, base_url=config.LLM_BASE_URL)
 
 
 def detect_municipality_id(message: str, municipalities: list[dict]) -> int | None:
@@ -117,13 +117,18 @@ def _toolless_fallback(user_message: str, chat_history: list) -> str:
     return next(b.text for b in response.content if hasattr(b, "text"))
 
 
-def chat(user_message: str, chat_history: list, run_id: str = "") -> tuple[str, list]:
+def chat(user_message: str, conversation_id: str) -> tuple[str, list]:
     """
-    Single turn of the chatbot.
-    Returns (assistant_response, updated_chat_history).
-    Persists both turns to DB if run_id is provided.
+    Single turn of the chatbot. Loads prior history for conversation_id,
+    persists both the new user turn and the assistant reply, and returns
+    the full updated history (backend is now the source of truth for
+    history — the caller no longer supplies or owns it).
     Tool_use/tool_result blocks live only within this turn — history carries text only.
     """
+    from app.db.store import load_chat_history, save_chat_message
+
+    chat_history = load_chat_history(conversation_id)
+
     try:
         assistant_reply = _agent_loop(chat_history + [{"role": "user", "content": user_message}])
     except Exception as e:
@@ -133,13 +138,7 @@ def chat(user_message: str, chat_history: list, run_id: str = "") -> tuple[str, 
         except Exception as e2:
             return f"Sorry, I couldn't generate a response: {e2}", chat_history
 
-    if run_id:
-        from app.db.store import save_chat_message
-        save_chat_message(run_id, "user", user_message)
-        save_chat_message(run_id, "assistant", assistant_reply)
+    save_chat_message(conversation_id, "user", user_message)
+    save_chat_message(conversation_id, "assistant", assistant_reply)
 
-    updated_history = chat_history + [
-        {"role": "user",      "content": user_message},
-        {"role": "assistant", "content": assistant_reply},
-    ]
-    return assistant_reply, updated_history
+    return assistant_reply, load_chat_history(conversation_id)

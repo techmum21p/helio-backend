@@ -15,7 +15,7 @@ from loguru import logger
 
 from app import config
 
-client = anthropic.Anthropic(api_key=config.XIAOMI_API_KEY, base_url=config.XIAOMI_BASE_URL)
+client = anthropic.Anthropic(api_key=config.LLM_API_KEY, base_url=config.LLM_BASE_URL)
 
 
 SYNTHESIS_PROMPT = """You are a market intelligence analyst for a solar panel installation company in the Philippines.

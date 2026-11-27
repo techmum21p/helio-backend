@@ -42,8 +42,11 @@ CREATE TABLE web_intel_cache (
     tavily_snippets TEXT, fetched_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     expires_at DATETIME
 );
+CREATE TABLE conversations (
+    id TEXT PRIMARY KEY, created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE chat_messages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
+    id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL,
     role TEXT NOT NULL, content TEXT NOT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -234,3 +237,77 @@ def test_get_latest_report_for_province_returns_most_recent(fresh_db):
 
     report = get_latest_report_for_province("Laguna")
     assert report["markdown"] == "# new report"
+
+
+def test_create_conversation_is_idempotent(fresh_db):
+    from app.db.store import create_conversation
+    create_conversation("conv1")
+    create_conversation("conv1")  # must not raise on second call
+    conn = sqlite3.connect(str(fresh_db))
+    count = conn.execute("SELECT COUNT(*) FROM conversations WHERE id='conv1'").fetchone()[0]
+    conn.close()
+    assert count == 1
+
+
+def test_save_and_load_chat_history_round_trip(fresh_db):
+    from app.db.store import create_conversation, save_chat_message, load_chat_history
+    create_conversation("conv1")
+    save_chat_message("conv1", "user", "What's the top municipality?")
+    save_chat_message("conv1", "assistant", "Biñan, Laguna.")
+
+    history = load_chat_history("conv1")
+
+    assert history == [
+        {"role": "user", "content": "What's the top municipality?"},
+        {"role": "assistant", "content": "Biñan, Laguna."},
+    ]
+
+
+def test_load_chat_history_empty_for_unknown_conversation(fresh_db):
+    from app.db.store import load_chat_history
+    assert load_chat_history("nonexistent") == []
+
+
+def test_load_chat_history_orders_by_id_when_timestamps_tie(fresh_db):
+    """Regression test for Important 3: SQLite's CURRENT_TIMESTAMP is
+    second-granular, so a user turn and its assistant reply can share an
+    identical created_at. ORDER BY created_at, id must still return them
+    in insertion order."""
+    from app.db.store import create_conversation, load_chat_history
+    create_conversation("conv1")
+    conn = sqlite3.connect(str(fresh_db))
+    # Insert two messages with an identical created_at to simulate a tie.
+    conn.execute(
+        "INSERT INTO chat_messages (conversation_id, role, content, created_at) "
+        "VALUES ('conv1', 'assistant', 'second reply', '2026-08-23 10:00:00')"
+    )
+    conn.execute(
+        "INSERT INTO chat_messages (conversation_id, role, content, created_at) "
+        "VALUES ('conv1', 'user', 'first message', '2026-08-23 10:00:00')"
+    )
+    conn.commit()
+    conn.close()
+
+    history = load_chat_history("conv1")
+
+    # Both rows share created_at, so without an `id` tiebreaker ORDER BY
+    # created_at alone leaves order unspecified. With the fix, rows come
+    # back in insertion (id) order — the assistant reply (inserted first
+    # above) before the user message (inserted second).
+    assert history == [
+        {"role": "assistant", "content": "second reply"},
+        {"role": "user", "content": "first message"},
+    ]
+
+
+def test_create_conversation_ignores_empty_string_id(fresh_db):
+    """Regression test for Minor 8: an empty-string conversation_id must not
+    create a conversations row, since save_chat_message already silently
+    drops messages for a falsy conversation_id — creating the row would
+    leave the caller with a permanently-empty history."""
+    from app.db.store import create_conversation
+    create_conversation("")
+    conn = sqlite3.connect(str(fresh_db))
+    count = conn.execute("SELECT COUNT(*) FROM conversations WHERE id=''").fetchone()[0]
+    conn.close()
+    assert count == 0

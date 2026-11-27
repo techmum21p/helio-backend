@@ -1,8 +1,11 @@
 """POST /chat — MIGRATION_PLAN.md §2. Backend owns conversation history,
 keyed by the client-generated conversation_id."""
-from fastapi import APIRouter, HTTPException
+import json
 
-from app.services.chatbot import chat as run_chat
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
+
+from app.services.chatbot import chat as run_chat, chat_stream
 from app.db.store import create_conversation, load_chat_history, get_conversation_summaries
 from app.models.chat import (
     ChatRequest,
@@ -17,6 +20,10 @@ from app.models.chat import (
 router = APIRouter()
 
 
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
 @router.post("/chat", response_model=ChatResponse)
 def post_chat(payload: ChatRequest):
     create_conversation(payload.conversation_id)
@@ -24,6 +31,30 @@ def post_chat(payload: ChatRequest):
     return ChatResponse(
         reply=reply,
         history=[ChatMessage(**m) for m in updated_history],
+    )
+
+
+@router.post("/chat/stream")
+def post_chat_stream(payload: ChatRequest):
+    """Same turn as POST /chat, streamed as Server-Sent Events:
+    status {tool}, delta {text}, then done {history} or error {message}."""
+    create_conversation(payload.conversation_id)
+
+    def events():
+        for kind, value in chat_stream(payload.message, payload.conversation_id):
+            if kind == "status":
+                yield _sse("status", {"tool": value})
+            elif kind == "delta":
+                yield _sse("delta", {"text": value})
+            elif kind == "done":
+                yield _sse("done", {"history": value})
+            else:
+                yield _sse("error", {"message": value})
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

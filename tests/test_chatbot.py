@@ -325,3 +325,59 @@ def test_chat_stream_both_paths_fail_emits_error_and_saves_nothing(fresh_db):
     assert events[-1][0] == "error" and "still down" in events[-1][1]
     assert not any(e[0] == "done" for e in events)
     assert load_chat_history("c1") == []
+
+
+import json as _json
+
+
+def _parse_sse(body: str):
+    out = []
+    for block in body.strip().split("\n\n"):
+        lines = dict(l.split(": ", 1) for l in block.splitlines())
+        out.append((lines["event"], _json.loads(lines["data"])))
+    return out
+
+
+def test_post_chat_stream_emits_sse_events_and_headers(fresh_db):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services import chatbot
+    fake = _events(("status", "search_kb"), ("delta", "Hi"), ("final", "Hi"))
+    with patch.object(chatbot, "_agent_events", fake):
+        r = TestClient(app).post("/chat/stream", json={"message": "hello", "conversation_id": "s1"})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+    assert r.headers["cache-control"] == "no-cache"
+    assert r.headers["x-accel-buffering"] == "no"
+    events = _parse_sse(r.text)
+    assert events[0] == ("status", {"tool": "search_kb"})
+    assert events[1] == ("delta", {"text": "Hi"})
+    assert events[-1][0] == "done"
+    assert events[-1][1]["history"][-1] == {"role": "assistant", "content": "Hi"}
+
+
+def test_post_chat_stream_error_event(fresh_db):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services import chatbot
+    with patch.object(chatbot, "_agent_events", _events(RuntimeError("x"))), \
+         patch.object(chatbot, "_toolless_fallback", side_effect=RuntimeError("y")):
+        r = TestClient(app).post("/chat/stream", json={"message": "q", "conversation_id": "s2"})
+    events = _parse_sse(r.text)
+    assert events[-1][0] == "error" and "y" in events[-1][1]["message"]
+
+
+def test_post_chat_stream_rejects_bad_body(fresh_db):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    assert TestClient(app).post("/chat/stream", json={"message": "x"}).status_code == 422
+
+
+def test_post_chat_still_returns_same_shape(fresh_db):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services import chatbot
+    with patch.object(chatbot, "_agent_loop", return_value="plain"):
+        r = TestClient(app).post("/chat", json={"message": "q", "conversation_id": "s3"})
+    assert r.json()["reply"] == "plain"
+    assert r.json()["history"][-1] == {"role": "assistant", "content": "plain"}

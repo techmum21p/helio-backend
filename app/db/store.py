@@ -621,7 +621,7 @@ def _conversation_title(first_user_message: str | None) -> str:
 def get_conversation_summaries(conversation_ids: list[str]) -> list[dict]:
     """Summaries (id, title, last_message_at, message_count) for the given
     conversation ids, newest activity first. Ids with no stored messages are
-    omitted. One connection, two queries, no other store call while it's held
+    omitted. DB errors propagate (see the except below). One connection, two queries, no other store call while it's held
     (pooled-connection rule)."""
     ids = list(dict.fromkeys(i for i in conversation_ids if i))
     if not ids:
@@ -644,8 +644,10 @@ def get_conversation_summaries(conversation_ids: list[str]) -> list[dict]:
             tuple(ids),
         ).fetchall()
     except Exception as e:
+        # Unlike load_chat_history, do NOT swallow: the browser prunes ids the
+        # server reports as empty, so a transient error must surface as an error.
         logger.error(f"db_store.get_conversation_summaries failed: {e}")
-        return []
+        raise
     finally:
         conn.close()
 

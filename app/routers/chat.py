@@ -1,6 +1,6 @@
 """POST /chat — MIGRATION_PLAN.md §2. Backend owns conversation history,
 keyed by the client-generated conversation_id."""
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from app.services.chatbot import chat as run_chat
 from app.db.store import create_conversation, load_chat_history, get_conversation_summaries
@@ -38,7 +38,10 @@ def post_chat_summaries(payload: ChatSummariesRequest):
     """Read-only: summaries for the conversation ids the browser supplies.
     POST only because a list of UUIDs can exceed URL length. Ids with no
     stored messages are omitted."""
-    summaries = get_conversation_summaries(payload.conversation_ids)
+    try:
+        summaries = get_conversation_summaries(payload.conversation_ids)
+    except Exception:
+        raise HTTPException(status_code=503, detail="Chat history is temporarily unavailable")
     return ChatSummariesResponse(
         conversations=[ConversationSummary(**s) for s in summaries]
     )

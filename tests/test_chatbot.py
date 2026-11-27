@@ -153,3 +153,18 @@ def test_post_chat_summaries_duplicate_and_blank_ids_yield_one_result(fresh_db):
     )
     assert response.status_code == 200
     assert [c["conversation_id"] for c in response.json()["conversations"]] == ["dup"]
+
+
+def test_post_chat_summaries_db_error_is_503_not_empty_list(fresh_db, monkeypatch):
+    """A mid-query DB error must not look like "no such conversations": the
+    browser prunes ids the server reports as empty, so [] would wipe history."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    import app.db.store as store
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("connection dropped")
+
+    monkeypatch.setattr(store, "_execute", boom)
+    response = TestClient(app).post("/chat/summaries", json={"conversation_ids": ["conv-a"]})
+    assert response.status_code == 503

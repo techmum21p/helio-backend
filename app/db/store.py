@@ -604,6 +604,69 @@ def load_chat_history(conversation_id: str) -> list[dict]:
         conn.close()
 
 
+_SUMMARY_TITLE_MAX = 60  # total length including the trailing ellipsis
+
+
+def _conversation_title(first_user_message: str | None) -> str:
+    """Title for the history list: first user message, whitespace collapsed,
+    at most _SUMMARY_TITLE_MAX characters including a trailing '…' when cut."""
+    text = " ".join((first_user_message or "").split())
+    if not text:
+        return "Untitled chat"
+    if len(text) > _SUMMARY_TITLE_MAX:
+        return text[: _SUMMARY_TITLE_MAX - 1].rstrip() + "…"
+    return text
+
+
+def get_conversation_summaries(conversation_ids: list[str]) -> list[dict]:
+    """Summaries (id, title, last_message_at, message_count) for the given
+    conversation ids, newest activity first. Ids with no stored messages are
+    omitted. One connection, two queries, no other store call while it's held
+    (pooled-connection rule)."""
+    ids = list(dict.fromkeys(i for i in conversation_ids if i))
+    if not ids:
+        return []
+    placeholders = ",".join("?" for _ in ids)
+    conn = _get_conn()
+    try:
+        stats = _execute(conn,
+            "SELECT conversation_id, COUNT(*) AS message_count, "
+            "MAX(created_at) AS last_message_at, MAX(id) AS last_id "
+            f"FROM chat_messages WHERE conversation_id IN ({placeholders}) "
+            "GROUP BY conversation_id",
+            tuple(ids),
+        ).fetchall()
+        first_user = _execute(conn,
+            "SELECT conversation_id, content FROM chat_messages WHERE id IN ("
+            "SELECT MIN(id) FROM chat_messages "
+            f"WHERE role = 'user' AND conversation_id IN ({placeholders}) "
+            "GROUP BY conversation_id)",
+            tuple(ids),
+        ).fetchall()
+    except Exception as e:
+        logger.error(f"db_store.get_conversation_summaries failed: {e}")
+        return []
+    finally:
+        conn.close()
+
+    titles = {r["conversation_id"]: r["content"] for r in first_user}
+    rows = [
+        (
+            _ts_str(r["last_message_at"]) or "",
+            int(r["last_id"]),
+            {
+                "conversation_id": r["conversation_id"],
+                "title": _conversation_title(titles.get(r["conversation_id"])),
+                "last_message_at": _ts_str(r["last_message_at"]),
+                "message_count": int(r["message_count"]),
+            },
+        )
+        for r in stats
+    ]
+    rows.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    return [t[2] for t in rows]
+
+
 def list_runs(limit: int = 1000) -> list[dict]:
     conn = _get_conn()
     try:

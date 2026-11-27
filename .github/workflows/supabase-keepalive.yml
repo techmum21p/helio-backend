@@ -1,0 +1,23 @@
+# Supabase free tier pauses a project after ~7 days of inactivity (this killed
+# the previous project). A cheap query every 3 days keeps it awake.
+# Requires the repo secret DATABASE_URL (Session pooler URI).
+name: Supabase keep-alive
+
+on:
+  schedule:
+    - cron: "0 3 */3 * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: SELECT 1 against Supabase
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "DATABASE_URL secret is not set" >&2
+            exit 1
+          fi
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "select 1;"

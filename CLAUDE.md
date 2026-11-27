@@ -32,7 +32,8 @@ managed (own `.git`) — see `../CLAUDE.md` for the two-repo workspace layout.
 
 - `app/routers/` — the 6 endpoints from `MIGRATION_PLAN.md` §2, plus a 7th
   (`GET /chat/{conversation_id}`, added in Task 7b) and an 8th
-  (`POST /chat/summaries`, the chat history list) — see "Chat contract"
+  (`POST /chat/summaries`, the chat history list) and a 9th
+  (`POST /chat/stream`, SSE variant of `POST /chat`) — see "Chat contract"
   below (`municipalities.py`, `reports.py`, `chat.py`).
 - `app/services/` — ported agent logic: `chatbot.py`, `chat_tools.py`,
   `refresh.py`, `synthesis.py`, `report_gen.py`, `kb_builder.py`,
@@ -65,6 +66,20 @@ backend owns conversation history — it loads prior turns for
 `conversation_id` from the DB, appends the new turn, and returns the full
 history. The client generates `conversation_id` (a UUID, persisted in
 `localStorage`) and no longer sends or owns the history array itself.
+
+`POST /chat/stream`: same request body as `POST /chat`, response is
+`text/event-stream` (`Cache-Control: no-cache`, `X-Accel-Buffering: no`) with
+exactly these events:
+
+| event | data |
+|---|---|
+| `status` | `{"tool": str \| null}` |
+| `delta` | `{"text": str}` |
+| `done` | `{"history": [{role, content}]}` |
+| `error` | `{"message": str}` |
+
+The turn is persisted only on completion (abort/disconnect saves nothing).
+`status {tool: null}` means discard the text streamed so far.
 
 `GET /chat/{conversation_id}` → `{history: ChatMessage[]}`. Read-only —
 fetches a conversation's history without sending a message. Used by the

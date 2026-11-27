@@ -168,3 +168,88 @@ def test_post_chat_summaries_db_error_is_503_not_empty_list(fresh_db, monkeypatc
     monkeypatch.setattr(store, "_execute", boom)
     response = TestClient(app).post("/chat/summaries", json={"conversation_ids": ["conv-a"]})
     assert response.status_code == 503
+
+
+from types import SimpleNamespace
+
+
+class _FakeStream:
+    def __init__(self, texts, content):
+        self.text_stream = iter(texts)
+        self._final = SimpleNamespace(content=content)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def get_final_message(self):
+        return self._final
+
+
+class _FakeClient:
+    """messages.stream(**kw) returns the next scripted round."""
+    def __init__(self, rounds):
+        self._rounds = iter(rounds)
+        self.messages = SimpleNamespace(stream=lambda **kw: next(self._rounds))
+
+
+def _text(t):
+    return SimpleNamespace(type="text", text=t)
+
+
+def _tool(name="get_top_municipalities", id="t1"):
+    return SimpleNamespace(type="tool_use", name=name, id=id, input={})
+
+
+def test_agent_events_streams_text_without_tools(fresh_db):
+    from app.services import chatbot
+    fake = _FakeClient([_FakeStream(["Hel", "lo"], [_text("Hello")])])
+    with patch.object(chatbot, "client", fake):
+        events = list(chatbot._agent_events([{"role": "user", "content": "hi"}]))
+    assert events == [("delta", "Hel"), ("delta", "lo"), ("final", "Hello")]
+
+
+def test_agent_events_tool_round_emits_status_then_final_answer(fresh_db):
+    from app.services import chatbot
+    fake = _FakeClient([
+        _FakeStream(["Let me check. "], [_text("Let me check. "), _tool()]),
+        _FakeStream(["Biñan", " wins."], [_text("Biñan wins.")]),
+    ])
+    with patch.object(chatbot, "client", fake), \
+         patch.object(chatbot, "execute_tool", return_value="{}"):
+        events = list(chatbot._agent_events([{"role": "user", "content": "top?"}]))
+    assert events == [
+        ("delta", "Let me check. "),
+        ("status", "get_top_municipalities"),
+        ("delta", "Biñan"),
+        ("delta", " wins."),
+        ("final", "Biñan wins."),
+    ]
+
+
+def test_agent_loop_wrapper_returns_final_text(fresh_db):
+    from app.services import chatbot
+    fake = _FakeClient([_FakeStream(["ok"], [_text("ok")])])
+    with patch.object(chatbot, "client", fake):
+        assert chatbot._agent_loop([{"role": "user", "content": "hi"}]) == "ok"
+
+
+def test_agent_events_round_cap_forces_a_final_streamed_answer(fresh_db):
+    from app.services import chatbot
+    rounds = [_FakeStream([], [_tool(id=f"t{i}")]) for i in range(chatbot.MAX_TOOL_ROUNDS)]
+    rounds.append(_FakeStream(["Done."], [_text("Done.")]))
+    with patch.object(chatbot, "client", _FakeClient(rounds)), \
+         patch.object(chatbot, "execute_tool", return_value="{}"):
+        events = list(chatbot._agent_events([{"role": "user", "content": "loop"}]))
+    assert events[-2:] == [("delta", "Done."), ("final", "Done.")]
+    assert [e for e in events if e[0] == "status"] == [("status", "get_top_municipalities")] * chatbot.MAX_TOOL_ROUNDS
+
+
+def test_agent_events_empty_answer_uses_placeholder(fresh_db):
+    from app.services import chatbot
+    fake = _FakeClient([_FakeStream([], [])])
+    with patch.object(chatbot, "client", fake):
+        events = list(chatbot._agent_events([{"role": "user", "content": "x"}]))
+    assert events[-1][0] == "final" and "rephrasing" in events[-1][1]

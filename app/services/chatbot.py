@@ -55,22 +55,37 @@ Rules:
 MAX_TOOL_ROUNDS = 5
 
 
-def _agent_loop(messages: list) -> str:
-    """Run the tool-use loop. Raises on gateway failure (caller handles fallback)."""
+def _stream_round(**kwargs):
+    """One model round via the streaming API. Yields ("delta", text) chunks,
+    then ("response", final_message)."""
+    with client.messages.stream(**kwargs) as stream:
+        for text in stream.text_stream:
+            yield ("delta", text)
+        yield ("response", stream.get_final_message())
+
+
+def _agent_events(messages: list):
+    """Tool-use loop as a generator. Yields ("delta", text) for answer text,
+    ("status", tool_name) when a tool round starts (text streamed earlier in
+    that round is provisional — callers discard it), and finally exactly one
+    ("final", full_text). Raises on gateway failure (caller handles fallback)."""
     working = list(messages)
     response = None
     for _ in range(MAX_TOOL_ROUNDS):
-        response = client.messages.create(
-            model=config.CHATBOT_MODEL,
-            max_tokens=4000,
-            system=SYSTEM_PROMPT,
-            tools=TOOLS,
-            messages=working,
-        )
+        for kind, value in _stream_round(
+            model=config.CHATBOT_MODEL, max_tokens=4000,
+            system=SYSTEM_PROMPT, tools=TOOLS, messages=working,
+        ):
+            if kind == "delta":
+                yield ("delta", value)
+            else:
+                response = value
         tool_uses = [b for b in response.content if getattr(b, "type", "") == "tool_use"]
         if not tool_uses:
             break
         logger.info(f"[Chatbot] tool round: {[t.name for t in tool_uses]}")
+        for t in tool_uses:
+            yield ("status", t.name)
         working.append({"role": "assistant", "content": response.content})
         working.append({"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": t.id,
@@ -95,12 +110,25 @@ def _agent_loop(messages: list) -> str:
             # Defensive fallback for MAX_TOOL_ROUNDS == 0 or other edge cases
             # where the last message isn't a user message.
             working.append({"role": "user", "content": [instruction]})
-        response = client.messages.create(
+        for kind, value in _stream_round(
             model=config.CHATBOT_MODEL, max_tokens=4000,
             system=SYSTEM_PROMPT, messages=working,
-        )
+        ):
+            if kind == "delta":
+                yield ("delta", value)
+            else:
+                response = value
     text = "".join(b.text for b in response.content if getattr(b, "type", "") == "text")
-    return text or "I gathered data but couldn't finish composing an answer — please try rephrasing."
+    yield ("final", text or "I gathered data but couldn't finish composing an answer — please try rephrasing.")
+
+
+def _agent_loop(messages: list) -> str:
+    """Non-streaming wrapper used by chat(): drain _agent_events, return the final text."""
+    final = ""
+    for kind, value in _agent_events(messages):
+        if kind == "final":
+            final = value
+    return final
 
 
 def _toolless_fallback(user_message: str, chat_history: list) -> str:

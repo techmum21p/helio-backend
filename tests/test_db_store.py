@@ -311,3 +311,107 @@ def test_create_conversation_ignores_empty_string_id(fresh_db):
     count = conn.execute("SELECT COUNT(*) FROM conversations WHERE id=''").fetchone()[0]
     conn.close()
     assert count == 0
+
+
+def _insert_chat_rows(db_path, rows):
+    """rows: (conversation_id, role, content, created_at) tuples, inserted in
+    order so the autoincrement ids follow the list order."""
+    conn = sqlite3.connect(str(db_path))
+    for conv, role, content, ts in rows:
+        conn.execute("INSERT OR IGNORE INTO conversations (id) VALUES (?)", (conv,))
+        conn.execute(
+            "INSERT INTO chat_messages (conversation_id, role, content, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (conv, role, content, ts),
+        )
+    conn.commit()
+    conn.close()
+
+
+def test_get_conversation_summaries_empty_unknown_and_blank_ids(fresh_db):
+    from app.db.store import get_conversation_summaries
+    assert get_conversation_summaries([]) == []
+    assert get_conversation_summaries(["does-not-exist"]) == []
+    assert get_conversation_summaries(["", ""]) == []
+
+
+def test_get_conversation_summaries_returns_title_count_and_last_message(fresh_db):
+    from app.db.store import get_conversation_summaries
+    _insert_chat_rows(fresh_db, [
+        ("c1", "user", "Top opportunities in Cebu", "2026-11-27 10:00:00"),
+        ("c1", "assistant", "Here they are.", "2026-11-27 10:00:05"),
+        ("c1", "user", "And Bohol?", "2026-11-27 10:01:00"),
+    ])
+    assert get_conversation_summaries(["c1"]) == [{
+        "conversation_id": "c1",
+        "title": "Top opportunities in Cebu",
+        "last_message_at": "2026-11-27 10:01:00",
+        "message_count": 3,
+    }]
+
+
+def test_get_conversation_summaries_orders_by_last_activity_newest_first(fresh_db):
+    from app.db.store import get_conversation_summaries
+    _insert_chat_rows(fresh_db, [
+        ("old", "user", "older chat", "2026-11-27 09:00:00"),
+        ("new", "user", "newer chat", "2026-11-27 11:00:00"),
+    ])
+    result = get_conversation_summaries(["old", "new"])
+    assert [s["conversation_id"] for s in result] == ["new", "old"]
+
+
+def test_get_conversation_summaries_breaks_timestamp_ties_by_latest_message_id(fresh_db):
+    """SQLite CURRENT_TIMESTAMP is second-granular: two conversations active in
+    the same second must still sort deterministically (later insert first)."""
+    from app.db.store import get_conversation_summaries
+    _insert_chat_rows(fresh_db, [
+        ("a", "user", "first", "2026-11-27 10:00:00"),
+        ("b", "user", "second", "2026-11-27 10:00:00"),
+    ])
+    result = get_conversation_summaries(["a", "b"])
+    assert [s["conversation_id"] for s in result] == ["b", "a"]
+
+
+def test_get_conversation_summaries_collapses_whitespace_and_truncates_to_60(fresh_db):
+    from app.db.store import get_conversation_summaries
+    messy = "  What   drives\nthe score " + "x" * 100
+    _insert_chat_rows(fresh_db, [("c1", "user", messy, "2026-11-27 10:00:00")])
+    title = get_conversation_summaries(["c1"])[0]["title"]
+    assert title.startswith("What drives the score x")
+    assert len(title) == 60
+    assert title.endswith("…")
+
+
+def test_get_conversation_summaries_title_length_boundary(fresh_db):
+    from app.db.store import get_conversation_summaries
+    exactly_60 = "a" * 60
+    sixty_one = "b" * 61
+    _insert_chat_rows(fresh_db, [
+        ("c60", "user", exactly_60, "2026-11-27 10:00:00"),
+        ("c61", "user", sixty_one, "2026-11-27 10:00:01"),
+    ])
+    by_id = {s["conversation_id"]: s["title"] for s in get_conversation_summaries(["c60", "c61"])}
+    assert by_id["c60"] == exactly_60
+    assert by_id["c61"] == "b" * 59 + "…"
+
+
+def test_get_conversation_summaries_title_ignores_assistant_rows_and_falls_back(fresh_db):
+    from app.db.store import get_conversation_summaries
+    _insert_chat_rows(fresh_db, [
+        # assistant row first, user row second: title must come from the user row
+        ("mixed", "assistant", "stray assistant text", "2026-11-27 10:00:00"),
+        ("mixed", "user", "the real question", "2026-11-27 10:00:01"),
+        # assistant-only conversation: no user message at all
+        ("asst-only", "assistant", "hello?", "2026-11-27 10:00:02"),
+    ])
+    by_id = {s["conversation_id"]: s["title"] for s in get_conversation_summaries(["mixed", "asst-only"])}
+    assert by_id["mixed"] == "the real question"
+    assert by_id["asst-only"] == "Untitled chat"
+
+
+def test_get_conversation_summaries_dedupes_ids(fresh_db):
+    from app.db.store import get_conversation_summaries
+    _insert_chat_rows(fresh_db, [("c1", "user", "hi", "2026-11-27 10:00:00")])
+    result = get_conversation_summaries(["c1", "c1", "", "c1"])
+    assert len(result) == 1
+    assert result[0]["message_count"] == 1

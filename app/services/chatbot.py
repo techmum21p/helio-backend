@@ -170,3 +170,34 @@ def chat(user_message: str, conversation_id: str) -> tuple[str, list]:
     save_chat_message(conversation_id, "assistant", assistant_reply)
 
     return assistant_reply, load_chat_history(conversation_id)
+
+
+def chat_stream(user_message: str, conversation_id: str):
+    """Streaming twin of chat(). Yields ("delta", text), ("status", tool|None),
+    then ("done", history) or ("error", message). The turn is persisted only
+    after it completes, so a closed generator (client abort) saves nothing.
+    ("status", None) tells the client to discard any text streamed so far
+    (the agent loop failed and the toolless fallback is taking over)."""
+    from app.db.store import load_chat_history, save_chat_message
+
+    chat_history = load_chat_history(conversation_id)
+    final_text = None
+    try:
+        for kind, value in _agent_events(chat_history + [{"role": "user", "content": user_message}]):
+            if kind == "final":
+                final_text = value
+            else:
+                yield (kind, value)
+    except Exception as e:
+        logger.warning(f"Agent loop failed ({e}); falling back to toolless path")
+        yield ("status", None)
+        try:
+            final_text = _toolless_fallback(user_message, chat_history)
+        except Exception as e2:
+            yield ("error", f"Sorry, I couldn't generate a response: {e2}")
+            return
+        yield ("delta", final_text)
+
+    save_chat_message(conversation_id, "user", user_message)
+    save_chat_message(conversation_id, "assistant", final_text)
+    yield ("done", load_chat_history(conversation_id))

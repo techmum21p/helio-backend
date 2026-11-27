@@ -253,3 +253,75 @@ def test_agent_events_empty_answer_uses_placeholder(fresh_db):
     with patch.object(chatbot, "client", fake):
         events = list(chatbot._agent_events([{"role": "user", "content": "x"}]))
     assert events[-1][0] == "final" and "rephrasing" in events[-1][1]
+
+
+def _events(*items):
+    def gen(messages):
+        for it in items:
+            if isinstance(it, Exception):
+                raise it
+            yield it
+    return gen
+
+
+def test_chat_stream_saves_turn_and_ends_with_done(fresh_db):
+    from app.services import chatbot
+    from app.db.store import create_conversation, load_chat_history
+    create_conversation("c1")
+    fake = _events(("delta", "Hi"), ("final", "Hi"))
+    with patch.object(chatbot, "_agent_events", fake):
+        events = list(chatbot.chat_stream("hello", "c1"))
+    assert events[0] == ("delta", "Hi")
+    assert events[-1] == ("done", [
+        {"role": "user", "content": "hello"},
+        {"role": "assistant", "content": "Hi"},
+    ])
+    assert load_chat_history("c1") == events[-1][1]
+
+
+def test_chat_stream_saved_reply_is_final_text_not_provisional_deltas(fresh_db):
+    from app.services import chatbot
+    from app.db.store import create_conversation, load_chat_history
+    create_conversation("c1")
+    fake = _events(("delta", "Let me check. "), ("status", "search_kb"),
+                   ("delta", "Answer."), ("final", "Answer."))
+    with patch.object(chatbot, "_agent_events", fake):
+        list(chatbot.chat_stream("q", "c1"))
+    assert load_chat_history("c1")[-1]["content"] == "Answer."
+
+
+def test_chat_stream_abort_mid_stream_saves_nothing(fresh_db):
+    from app.services import chatbot
+    from app.db.store import create_conversation, load_chat_history
+    create_conversation("c1")
+    fake = _events(("delta", "Hi"), ("delta", " there"), ("final", "Hi there"))
+    with patch.object(chatbot, "_agent_events", fake):
+        gen = chatbot.chat_stream("hello", "c1")
+        assert next(gen) == ("delta", "Hi")
+        gen.close()
+    assert load_chat_history("c1") == []
+
+
+def test_chat_stream_agent_failure_resets_then_falls_back_without_duplication(fresh_db):
+    from app.services import chatbot
+    from app.db.store import create_conversation, load_chat_history
+    create_conversation("c1")
+    fake = _events(("delta", "Partial"), RuntimeError("gateway down"))
+    with patch.object(chatbot, "_agent_events", fake), \
+         patch.object(chatbot, "_toolless_fallback", return_value="Fallback answer"):
+        events = list(chatbot.chat_stream("q", "c1"))
+    assert events[:3] == [("delta", "Partial"), ("status", None), ("delta", "Fallback answer")]
+    assert events[-1][0] == "done"
+    assert load_chat_history("c1")[-1]["content"] == "Fallback answer"
+
+
+def test_chat_stream_both_paths_fail_emits_error_and_saves_nothing(fresh_db):
+    from app.services import chatbot
+    from app.db.store import create_conversation, load_chat_history
+    create_conversation("c1")
+    with patch.object(chatbot, "_agent_events", _events(RuntimeError("down"))), \
+         patch.object(chatbot, "_toolless_fallback", side_effect=RuntimeError("still down")):
+        events = list(chatbot.chat_stream("q", "c1"))
+    assert events[-1][0] == "error" and "still down" in events[-1][1]
+    assert not any(e[0] == "done" for e in events)
+    assert load_chat_history("c1") == []

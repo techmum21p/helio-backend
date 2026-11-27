@@ -31,8 +31,9 @@ managed (own `.git`) — see `../CLAUDE.md` for the two-repo workspace layout.
 ## Structure
 
 - `app/routers/` — the 6 endpoints from `MIGRATION_PLAN.md` §2, plus a 7th
-  (`GET /chat/{conversation_id}`, added in Task 7b — see "Chat contract"
-  below) (`municipalities.py`, `reports.py`, `chat.py`).
+  (`GET /chat/{conversation_id}`, added in Task 7b) and an 8th
+  (`POST /chat/summaries`, the chat history list) — see "Chat contract"
+  below (`municipalities.py`, `reports.py`, `chat.py`).
 - `app/services/` — ported agent logic: `chatbot.py`, `chat_tools.py`,
   `refresh.py`, `synthesis.py`, `report_gen.py`, `kb_builder.py`,
   `geo_scores_read.py` (a geopandas-free split of the original
@@ -68,5 +69,14 @@ history. The client generates `conversation_id` (a UUID, persisted in
 `GET /chat/{conversation_id}` → `{history: ChatMessage[]}`. Read-only —
 fetches a conversation's history without sending a message. Used by the
 frontend to restore history on page reload.
+
+`POST /chat/summaries`: `{conversation_ids: string[]}` (max 50) →
+`{conversations: [{conversation_id, title, last_message_at, message_count}]}`,
+newest activity first. Read-only (no LLM, no writes). Ids with no stored
+messages are omitted, so the client can prune dead ids. Titles are the first
+user message, collapsed and cut to 60 chars including a trailing `…`. There is
+deliberately no endpoint that lists conversations without being given ids
+(history is per-browser). See
+`docs/superpowers/specs/2026-11-27-chat-history-viewer-design.md`.
 
 See `docs/superpowers/specs/2026-08-23-postgres-migration-design.md`.

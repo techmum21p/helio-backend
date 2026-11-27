@@ -3,8 +3,16 @@ keyed by the client-generated conversation_id."""
 from fastapi import APIRouter
 
 from app.services.chatbot import chat as run_chat
-from app.db.store import create_conversation, load_chat_history
-from app.models.chat import ChatRequest, ChatResponse, ChatMessage, ChatHistoryResponse
+from app.db.store import create_conversation, load_chat_history, get_conversation_summaries
+from app.models.chat import (
+    ChatRequest,
+    ChatResponse,
+    ChatMessage,
+    ChatHistoryResponse,
+    ChatSummariesRequest,
+    ChatSummariesResponse,
+    ConversationSummary,
+)
 
 router = APIRouter()
 
@@ -23,3 +31,14 @@ def post_chat(payload: ChatRequest):
 def get_chat_history(conversation_id: str):
     history = load_chat_history(conversation_id)
     return ChatHistoryResponse(history=[ChatMessage(**m) for m in history])
+
+
+@router.post("/chat/summaries", response_model=ChatSummariesResponse)
+def post_chat_summaries(payload: ChatSummariesRequest):
+    """Read-only: summaries for the conversation ids the browser supplies.
+    POST only because a list of UUIDs can exceed URL length. Ids with no
+    stored messages are omitted."""
+    summaries = get_conversation_summaries(payload.conversation_ids)
+    return ChatSummariesResponse(
+        conversations=[ConversationSummary(**s) for s in summaries]
+    )

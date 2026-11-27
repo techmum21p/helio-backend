@@ -80,3 +80,76 @@ def test_get_chat_history_empty_for_unknown_conversation(fresh_db):
 
     assert response.status_code == 200
     assert response.json() == {"history": []}
+
+
+def test_post_chat_summaries_returns_known_and_drops_unknown(fresh_db):
+    from app.db.store import create_conversation, save_chat_message
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    create_conversation("conv-a")
+    save_chat_message("conv-a", "user", "hello there")
+    save_chat_message("conv-a", "assistant", "hi")
+
+    client = TestClient(app)
+    response = client.post("/chat/summaries", json={"conversation_ids": ["conv-a", "ghost"]})
+
+    assert response.status_code == 200
+    conversations = response.json()["conversations"]
+    assert [c["conversation_id"] for c in conversations] == ["conv-a"]
+    assert conversations[0]["title"] == "hello there"
+    assert conversations[0]["message_count"] == 2
+    assert isinstance(conversations[0]["last_message_at"], str)
+
+
+def test_post_chat_summaries_empty_list_returns_empty(fresh_db):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    response = TestClient(app).post("/chat/summaries", json={"conversation_ids": []})
+    assert response.status_code == 200
+    assert response.json() == {"conversations": []}
+
+
+def test_post_chat_summaries_accepts_50_ids_and_rejects_51(fresh_db):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app)
+    ok = client.post("/chat/summaries", json={"conversation_ids": [f"id-{i}" for i in range(50)]})
+    too_many = client.post("/chat/summaries", json={"conversation_ids": [f"id-{i}" for i in range(51)]})
+    assert ok.status_code == 200
+    assert too_many.status_code == 422
+
+
+def test_post_chat_summaries_rejects_malformed_body(fresh_db):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app)
+    assert client.post("/chat/summaries", json={}).status_code == 422
+    assert client.post("/chat/summaries", json={"conversation_ids": "not-a-list"}).status_code == 422
+
+
+def test_post_chat_summaries_very_long_id_is_a_miss_not_an_error(fresh_db):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    response = TestClient(app).post("/chat/summaries", json={"conversation_ids": ["x" * 10_000]})
+    assert response.status_code == 200
+    assert response.json() == {"conversations": []}
+
+
+def test_post_chat_summaries_duplicate_and_blank_ids_yield_one_result(fresh_db):
+    from app.db.store import create_conversation, save_chat_message
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    create_conversation("dup")
+    save_chat_message("dup", "user", "question")
+
+    response = TestClient(app).post(
+        "/chat/summaries", json={"conversation_ids": ["dup", "dup", "", "dup"]}
+    )
+    assert response.status_code == 200
+    assert [c["conversation_id"] for c in response.json()["conversations"]] == ["dup"]

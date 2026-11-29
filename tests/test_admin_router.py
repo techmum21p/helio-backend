@@ -227,3 +227,8 @@ def test_refresh_routes_require_token(monkeypatch, client):
     assert client.post(_refresh_url("Basilan")).status_code == 401
     assert client.get(_refresh_url("Basilan")).status_code == 401
     assert report_jobs._jobs == {}
+
+
+def test_admin_routes_hidden_from_openapi(client):
+    paths = client.get("/openapi.json").json()["paths"]
+    assert not [p for p in paths if p.startswith("/admin")]

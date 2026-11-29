@@ -24,7 +24,8 @@ def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
         raise HTTPException(status_code=401, detail="Invalid or missing admin token.")
 
 
-router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
+# include_in_schema=False keeps the operator routes out of /docs and /openapi.json.
+router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)], include_in_schema=False)
 
 
 @router.get("/reports")

@@ -58,7 +58,11 @@ def start_refresh(province: str) -> dict:
         job = {"state": "running", "started_at": _now(), "finished_at": None, "error": None}
         _jobs[province] = job
         snapshot = dict(job)
-    threading.Thread(
-        target=_run, args=(province, job), name=f"report-refresh:{province}", daemon=True
-    ).start()
+    try:
+        threading.Thread(
+            target=_run, args=(province, job), name=f"report-refresh:{province}", daemon=True
+        ).start()
+    except Exception as exc:  # noqa: BLE001 - never leave a job stuck "running"
+        _finish(province, job, "failed", f"Could not start refresh: {exc}")
+        return get_status(province)
     return snapshot

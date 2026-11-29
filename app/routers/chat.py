@@ -1,32 +1,68 @@
 """POST /chat — MIGRATION_PLAN.md §2. Backend owns conversation history,
-keyed by the client-generated conversation_id."""
+keyed by the client-generated conversation_id.
+
+Every route here requires a signed-in user (guest, registered or admin) and
+only touches conversations that user owns. Message limits are checked and
+counted in _accept(), before any LLM work — see
+docs/superpowers/specs/2026-11-29-chat-auth-gate-design.md."""
 import json
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+from loguru import logger
 
+from app.auth import CurrentUser, current_user
 from app.services.chatbot import chat as run_chat, chat_stream
-from app.db.store import create_conversation, load_chat_history, get_conversation_summaries
+from app.db import store
 from app.models.chat import (
     ChatRequest,
     ChatResponse,
     ChatMessage,
     ChatHistoryResponse,
-    ChatSummariesRequest,
     ChatSummariesResponse,
     ConversationSummary,
 )
 
 router = APIRouter()
 
+_LIMIT_MESSAGES = {
+    "guest_limit": "You've used all your guest messages. Sign in with email to keep chatting.",
+    "ip_limit": "Too many guest messages from your network today. Sign in with email to keep chatting.",
+    "daily_limit": "You've reached today's message limit. Please come back tomorrow.",
+}
+
 
 def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+def _accept(user: CurrentUser, conversation_id: str) -> None:
+    """Claim/verify ownership of the conversation, then check and count the
+    message against the caller's limits (admins are exempt). Raises
+    HTTPException 403/429/503; returns only if the turn may proceed."""
+    store.create_conversation(conversation_id, user.user_id)
+    if store.conversation_owner(conversation_id) != user.user_id:
+        raise HTTPException(status_code=403, detail={
+            "code": "forbidden_conversation",
+            "message": "This conversation belongs to someone else. Start a new chat.",
+        })
+    if user.is_admin:
+        return
+    try:
+        code = store.try_consume_message(user.user_id, user.ip, user.is_anonymous)
+    except Exception as e:
+        logger.error(f"chat: usage check failed: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=503, detail="Chat is temporarily unavailable")
+    if code is not None:
+        raise HTTPException(status_code=429, detail={
+            "code": code,
+            "message": _LIMIT_MESSAGES.get(code, "Message limit reached."),
+        })
+
+
 @router.post("/chat", response_model=ChatResponse)
-def post_chat(payload: ChatRequest):
-    create_conversation(payload.conversation_id)
+def post_chat(payload: ChatRequest, user: CurrentUser = Depends(current_user)):
+    _accept(user, payload.conversation_id)
     reply, updated_history = run_chat(payload.message, payload.conversation_id)
     return ChatResponse(
         reply=reply,
@@ -35,10 +71,12 @@ def post_chat(payload: ChatRequest):
 
 
 @router.post("/chat/stream")
-def post_chat_stream(payload: ChatRequest):
+def post_chat_stream(payload: ChatRequest, user: CurrentUser = Depends(current_user)):
     """Same turn as POST /chat, streamed as Server-Sent Events:
-    status {tool}, delta {text}, then done {history} or error {message}."""
-    create_conversation(payload.conversation_id)
+    status {tool}, delta {text}, then done {history} or error {message}.
+    Auth/ownership/limit failures are plain JSON errors, raised before the
+    stream starts."""
+    _accept(user, payload.conversation_id)
 
     def events():
         for kind, value in chat_stream(payload.message, payload.conversation_id):
@@ -59,18 +97,22 @@ def post_chat_stream(payload: ChatRequest):
 
 
 @router.get("/chat/{conversation_id}", response_model=ChatHistoryResponse)
-def get_chat_history(conversation_id: str):
-    history = load_chat_history(conversation_id)
+def get_chat_history(conversation_id: str, user: CurrentUser = Depends(current_user)):
+    # Unknown, unowned and legacy (NULL-owner) conversations all look the same.
+    if store.conversation_owner(conversation_id) != user.user_id:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    history = store.load_chat_history(conversation_id)
     return ChatHistoryResponse(history=[ChatMessage(**m) for m in history])
 
 
 @router.post("/chat/summaries", response_model=ChatSummariesResponse)
-def post_chat_summaries(payload: ChatSummariesRequest):
-    """Read-only: summaries for the conversation ids the browser supplies.
-    POST only because a list of UUIDs can exceed URL length. Ids with no
+def post_chat_summaries(user: CurrentUser = Depends(current_user)):
+    """Read-only: summaries of the caller's own conversations, newest
+    activity first. No body (any body sent is ignored). Conversations with no
     stored messages are omitted."""
     try:
-        summaries = get_conversation_summaries(payload.conversation_ids)
+        ids = store.list_conversation_ids_for_user(user.user_id)
+        summaries = store.get_conversation_summaries(ids) if ids else []
     except Exception:
         raise HTTPException(status_code=503, detail="Chat history is temporarily unavailable")
     return ChatSummariesResponse(

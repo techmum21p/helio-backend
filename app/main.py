@@ -7,7 +7,7 @@ Places/Tavily-free LLM re-synthesis via app.services.refresh.
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import municipalities, reports, chat, admin
+from app.routers import municipalities, reports, chat, admin, me
 
 app = FastAPI(title="Helio API", version="0.1.0")
 
@@ -25,6 +25,7 @@ app.include_router(municipalities.router)
 app.include_router(reports.router)
 app.include_router(chat.router)
 app.include_router(admin.router)
+app.include_router(me.router)
 
 
 @app.get("/health")

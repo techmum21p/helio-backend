@@ -1353,14 +1353,14 @@ def list_user_usage() -> list[dict]:
 
 
 def purge_old_records(days: int = 90) -> dict:
-    """Delete ip_usage/visits older than `days` and null the stored IP of
-    guests not seen since. Returns the number of rows affected per kind."""
+    """Delete ip_usage/visits older than `days` and null any stored (guest-era) IP
+    of users not seen since. Returns the number of rows affected per kind."""
     cutoff = _cutoff_day(days)
     conn = _get_conn()
     try:
         g = _execute(conn,
             "UPDATE users_seen SET last_ip=NULL "
-            "WHERE is_anonymous=1 AND last_ip IS NOT NULL AND last_seen < ?", (cutoff,)).rowcount
+            "WHERE last_ip IS NOT NULL AND last_seen < ?", (cutoff,)).rowcount
         i = _execute(conn, "DELETE FROM ip_usage WHERE day < ?", (cutoff,)).rowcount
         v = _execute(conn, "DELETE FROM visits WHERE day < ?", (cutoff,)).rowcount
         conn.commit()

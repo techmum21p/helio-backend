@@ -115,7 +115,7 @@ def test_touch_user_stores_ip_only_for_guests(store):
     store.touch_user("g", "g@b.c", False, "9.9.9.9")  # upgrade: ip not overwritten
     row = {r["user_id"]: r for r in store.list_user_usage()}["g"]
     assert row["email"] == "g@b.c" and row["is_anonymous"] is False
-    assert row["last_ip"] == "1.2.3.4"
+    assert row["last_ip"] == "1.2.3.4"  # kept until purged by age (see purge test)
 
 
 def test_list_user_usage_counts(store, monkeypatch):
@@ -143,6 +143,17 @@ def test_purge_removes_old_keeps_recent_and_nulls_guest_ip(store, monkeypatch):
     ips = dict(conn.execute("SELECT user_id, last_ip FROM users_seen").fetchall())
     conn.close()
     assert ips == {"oldg": None, "newg": "2.2.2.2"}
+
+
+def test_purge_nulls_old_guest_ip_of_upgraded_user(store, monkeypatch):
+    _day(monkeypatch, store, "2026-06-01")
+    # anonymous -> registered, then last seen long ago
+    store.touch_user("up", None, True, "1.1.1.1")
+    store.touch_user("up", "a@b.c", False, "2.2.2.2")
+    _raw("UPDATE users_seen SET last_seen='2026-01-01T00:00:00' WHERE user_id='up'")
+    assert store.purge_old_records(90)["guest_ips"] == 1
+    row = store.list_user_usage()[0]
+    assert row["user_id"] == "up" and row["email"] == "a@b.c" and row["last_ip"] is None
 
 
 def test_migration_adds_user_id_to_legacy_conversations(tmp_path, monkeypatch):

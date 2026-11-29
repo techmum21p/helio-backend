@@ -34,9 +34,16 @@ managed (own `.git`) — see `../CLAUDE.md` for the two-repo workspace layout.
   (`GET /chat/{conversation_id}`, added in Task 7b) and an 8th
   (`POST /chat/summaries`, the chat history list) and a 9th
   (`POST /chat/stream`, SSE variant of `POST /chat`) — see "Chat contract"
-  below (`municipalities.py`, `reports.py`, `chat.py`).
+  below (`municipalities.py`, `reports.py`, `chat.py`). `GET
+  /provinces/{p}/report` serves the stored report only, never rebuilds.
+  `admin.py` adds the token-gated operator routes (`GET /admin/reports`,
+  `POST|GET /admin/provinces/{p}/report/refresh`), hidden from the OpenAPI
+  schema; gated by the `X-Admin-Token` header against `ADMIN_TOKEN`.
 - `app/services/` — ported agent logic: `chatbot.py`, `chat_tools.py`,
-  `refresh.py`, `synthesis.py`, `report_gen.py`, `kb_builder.py`,
+  `refresh.py`, `synthesis.py`, `report_gen.py`, `report_jobs.py`
+  (in-process background thread for the admin report refresh; state
+  running/done/failed, lost on restart; a failed rebuild saves nothing),
+  `kb_builder.py`,
   `geo_scores_read.py` (a geopandas-free split of the original
   `agents/geo_scoring.py`).
 - `app/db/store.py` — all DB I/O, ported near-verbatim from
@@ -48,6 +55,13 @@ managed (own `.git`) — see `../CLAUDE.md` for the two-repo workspace layout.
 - `app/config.py` — paths/weights/API config, deliberately drops
   `DATA_RAW`/`DATA_PROCESSED`, `SESSIONS_DIR`, the location DB, and the
   Places/Tavily/GEE keys (dead code or offline-only — see inline comments).
+
+## Env vars
+
+- `ADMIN_TOKEN` — enables the `/admin/*` routes. Unset or empty means every
+  `/admin` route returns 404; otherwise requests need a matching
+  `X-Admin-Token` header (else 401). Set it only in `.env` / Render env;
+  never commit its value.
 
 ## Local dev
 

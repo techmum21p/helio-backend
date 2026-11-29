@@ -25,3 +25,17 @@ os.environ.pop("DATABASE_URL", None)
 
 _session_db_dir = Path(tempfile.mkdtemp(prefix="helio_test_db_"))
 config.HELIO_DB = _session_db_dir / "helio.db"
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture
+def auth_keys(monkeypatch):
+    """Make app.auth verify tokens from tests.auth_helpers.make_token()."""
+    import app.auth as auth
+    from tests.auth_helpers import PUBLIC_KEY, TEST_SUPABASE_URL
+
+    monkeypatch.setattr(config, "SUPABASE_URL", TEST_SUPABASE_URL)
+    monkeypatch.setattr(auth, "_signing_key", lambda token: PUBLIC_KEY)
+    return PUBLIC_KEY

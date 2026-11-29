@@ -61,6 +61,24 @@ FINAL_WEB_WEIGHT = 0.30
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN") or None
 
 # Chat usage limits (see docs/superpowers/specs/2026-11-29-chat-auth-gate-design.md)
-GUEST_MESSAGE_LIMIT = int(os.getenv("GUEST_MESSAGE_LIMIT", "5"))      # lifetime, per guest
-GUEST_IP_DAILY_LIMIT = int(os.getenv("GUEST_IP_DAILY_LIMIT", "15"))   # per IP per day, guests only
-USER_DAILY_LIMIT = int(os.getenv("USER_DAILY_LIMIT", "30"))           # per registered user per day
+GUEST_MESSAGE_LIMIT = int(os.getenv("GUEST_MESSAGE_LIMIT") or "5")      # lifetime, per guest
+GUEST_IP_DAILY_LIMIT = int(os.getenv("GUEST_IP_DAILY_LIMIT") or "15")   # per IP per day, guests only
+USER_DAILY_LIMIT = int(os.getenv("USER_DAILY_LIMIT") or "30")           # per registered user per day
+
+# Supabase Auth (see docs/superpowers/specs/2026-11-29-chat-auth-gate-design.md).
+# Tokens are verified against {SUPABASE_URL}/auth/v1/.well-known/jwks.json.
+# Unset => every gated route answers 401 (no dev bypass).
+SUPABASE_URL = (os.getenv("SUPABASE_URL") or "").rstrip("/") or None
+
+
+def parse_admin_emails(raw: str | None) -> set[str]:
+    """Comma-separated emails -> lowercased set (blanks dropped)."""
+    return {e.strip().lower() for e in (raw or "").split(",") if e.strip()}
+
+
+# Registered users whose verified JWT email is listed here are admins.
+ADMIN_EMAILS = parse_admin_emails(os.getenv("ADMIN_EMAILS"))
+
+# How many reverse proxies in front of us append to X-Forwarded-For; the
+# client IP is this many entries from the right (Render = 1).
+TRUSTED_PROXY_HOPS = int(os.getenv("TRUSTED_PROXY_HOPS") or "1")

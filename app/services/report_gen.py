@@ -1,9 +1,9 @@
 """
 Ported from ../../../helio/agents/report_gen.py — generate_report_markdown(),
 save_report(), regenerate_province_report(), and the deterministic
-score-breakdown markdown builders. regenerate_province_report() is the
-staleness-check path app.py (and now GET /provinces/{province}/report) calls
-when a lazy per-municipality refresh has outdated the stored province report.
+score-breakdown markdown builders. regenerate_province_report() is run only by
+the token-gated admin refresh (app/services/report_jobs.py); GET
+/provinces/{province}/report serves the stored report and never rebuilds it.
 
 Not ported: report_gen_agent() — a LangGraph pipeline node (wired only in
 graph/pipeline.py / root pipeline.py, both offline-only; never called by
@@ -59,7 +59,10 @@ Keep it grounded and factual. Do not invent statistics not present in the data.
 """
 
 
-def generate_report_markdown(location: str, top_targets: list) -> str:
+def generate_report_markdown(location: str, top_targets: list, *, raise_on_error: bool = False) -> str:
+    """LLM-written report body. By default an LLM failure returns a
+    "# Report Generation Failed" page; with raise_on_error=True it re-raises
+    instead (used by regenerate_province_report so a failure never gets saved)."""
     prompt = REPORT_PROMPT.format(
         location=location,
         date=datetime.now().strftime("%B %d, %Y"),
@@ -73,9 +76,14 @@ def generate_report_markdown(location: str, top_targets: list) -> str:
             max_tokens=4000,
             messages=[{"role": "user", "content": prompt}],
         )
-        return next(b.text for b in response.content if hasattr(b, "text"))
+        text = next((b.text for b in response.content if hasattr(b, "text")), None)
+        if not text:
+            raise RuntimeError("LLM returned no report text.")
+        return text
     except Exception as e:
         logger.error(f"Report generation failed: {e}")
+        if raise_on_error:
+            raise
         return f"# Report Generation Failed\n\nError: {e}"
 
 
@@ -175,12 +183,25 @@ def _full_score_breakdown_section(named_ids: list[tuple[str, int]]) -> str:
     return "\n".join(parts)
 
 
+def _discard_report_files(report_path: str) -> None:
+    """Remove the .md copies written by save_report() when the DB save failed,
+    so a failed rebuild leaves nothing behind."""
+    from pathlib import Path
+    for path in (Path(report_path), config.KB_REPORTS / Path(report_path).name):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning(f"could not remove {path}: {e}")
+
+
 def regenerate_province_report(province: str) -> dict | None:
     """Rebuilds the province report from current `run_results` data (used when
     a lazy per-municipality refresh has made the stored report stale). Only
     municipalities with a current final_score are ranked/profiled; the rest
     are listed as pending in a separate section. Returns the same shape as
-    db_store.get_latest_report_for_province(), or None if nothing is assessed yet."""
+    db_store.get_latest_report_for_province(), or None if nothing is assessed yet.
+    Raises (without saving anything) if the LLM call fails, and raises if the
+    DB save fails, so the admin refresh job ends `failed`."""
     municipalities = [
         m for m in db_store.get_latest_scored_municipalities()
         if m["province"] == province
@@ -222,17 +243,29 @@ def regenerate_province_report(province: str) -> dict | None:
     breakdown_section = _full_score_breakdown_section(
         [(m["name"], m["municipality_id"]) for m in assessed]
     )
-    markdown = generate_report_markdown(province, top_targets) + breakdown_section + _pending_section(pending)
+    # raise_on_error: an LLM failure must raise here, before anything is saved.
+    markdown = generate_report_markdown(province, top_targets, raise_on_error=True) + breakdown_section + _pending_section(pending)
     run_id = f"regen_{uuid.uuid4().hex[:8]}"
     report_path = save_report(province, markdown, run_id)
 
+    saved = None
     try:
         db_store.create_run(run_id, province, province)
         db_store.save_report(
             run_id=run_id, province=province, municipality=None,
             markdown=markdown, file_path=report_path,
         )
+        saved = db_store.get_latest_report_for_province(province)
     except Exception as e:
         logger.error(f"report_gen.regenerate_province_report DB save failed: {e}")
+        _discard_report_files(report_path)
+        raise RuntimeError(f"Report was generated but could not be saved: {e}") from e
 
-    return db_store.get_latest_report_for_province(province)
+    # db_store.create_run/save_report log and swallow their own errors, so a
+    # silent failure is only visible as "the newest row is not the one we wrote".
+    if not saved or saved.get("file_path") != report_path:
+        logger.error("report_gen.regenerate_province_report: new report row not found after save")
+        _discard_report_files(report_path)
+        raise RuntimeError("Report was generated but could not be saved to the database.")
+
+    return saved

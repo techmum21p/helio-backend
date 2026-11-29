@@ -173,8 +173,22 @@ def test_legacy_null_owner_conversation_is_forbidden(client, calls, store):
     assert calls == []
 
 
-def test_get_unknown_conversation_is_404(client):
-    assert client.get("/chat/never-created", headers=_h(_user())).status_code == 404
+def test_get_unknown_conversation_is_empty_and_does_not_claim(client, store):
+    a, b = _user("ua", "a@example.com"), _user("ub", "b@example.com")
+    r = client.get("/chat/fresh", headers=_h(a))
+    assert r.status_code == 200
+    assert r.json() == {"history": []}
+    assert store.conversation_owner("fresh") is None  # GET created/claimed nothing
+    # So a different user can still claim it by posting first.
+    assert _post(client, b, conv="fresh").status_code == 200
+    assert store.conversation_owner("fresh") == "ub"
+    assert client.get("/chat/fresh", headers=_h(a)).status_code == 404
+
+
+def test_legacy_null_owner_without_messages_reads_empty(client, store):
+    store.create_conversation("legacy-empty")
+    r = client.get("/chat/legacy-empty", headers=_h(_user()))
+    assert r.status_code == 200 and r.json() == {"history": []}
 
 
 def test_owner_reads_history(client):
@@ -203,12 +217,34 @@ def test_summaries_returns_only_own_and_needs_no_body(client):
     assert [c["conversation_id"] for c in r.json()["conversations"]] == ["a1"]
 
 
+def _break_db(store, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("connection dropped")
+    monkeypatch.setattr(store, "_execute", boom)
+
+
 def test_summaries_db_error_is_503(client, store, monkeypatch):
+    """A DB error must not look like "no conversations" (the client treats
+    an empty list as authoritative). Breaks the DB layer itself: no store
+    function is stubbed, so list_conversation_ids_for_user's own path runs."""
     tok = _user()
-    client.get("/me", headers=_h(tok))  # ensure the user row exists first
-    monkeypatch.setattr(store, "get_conversation_summaries",
-                        lambda ids: (_ for _ in ()).throw(RuntimeError("down")))
-    monkeypatch.setattr(store, "list_conversation_ids_for_user", lambda uid, limit=50: ["x"])
+    _post(client, tok, conv="c1")
+    _break_db(store, monkeypatch)
+    r = client.post("/chat/summaries", headers=_h(tok))
+    assert r.status_code == 503
+
+
+def test_summaries_db_error_in_summary_query_is_503(client, store, monkeypatch):
+    tok = _user()
+    _post(client, tok, conv="c1")
+    real_execute = store._execute
+
+    def fail_on_summaries(conn, sql, params=()):
+        if "GROUP BY conversation_id" in sql:  # get_conversation_summaries only
+            raise RuntimeError("connection dropped")
+        return real_execute(conn, sql, params)
+
+    monkeypatch.setattr(store, "_execute", fail_on_summaries)
     assert client.post("/chat/summaries", headers=_h(tok)).status_code == 503
 
 

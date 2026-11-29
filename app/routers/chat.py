@@ -98,10 +98,17 @@ def post_chat_stream(payload: ChatRequest, user: CurrentUser = Depends(current_u
 
 @router.get("/chat/{conversation_id}", response_model=ChatHistoryResponse)
 def get_chat_history(conversation_id: str, user: CurrentUser = Depends(current_user)):
-    # Unknown, unowned and legacy (NULL-owner) conversations all look the same.
-    if store.conversation_owner(conversation_id) != user.user_id:
+    """Owner: their history. No owner and no messages (a fresh id the client
+    hasn't sent to yet): empty history — never creates or claims the row.
+    Anything else (another user's, or a legacy NULL-owner row with
+    messages): 404."""
+    owner = store.conversation_owner(conversation_id)
+    if owner == user.user_id:
+        history = store.load_chat_history(conversation_id)
+    elif owner is None and not store.load_chat_history(conversation_id):
+        history = []
+    else:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    history = store.load_chat_history(conversation_id)
     return ChatHistoryResponse(history=[ChatMessage(**m) for m in history])
 
 

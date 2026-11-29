@@ -669,8 +669,9 @@ def list_conversation_ids_for_user(user_id: str, limit: int = 50) -> list[str]:
         ).fetchall()
         return [r["id"] for r in rows]
     except Exception as e:
+        # Re-raise: an error must not look like "no conversations".
         logger.error(f"db_store.list_conversation_ids_for_user failed: {e}")
-        return []
+        raise
     finally:
         conn.close()
 

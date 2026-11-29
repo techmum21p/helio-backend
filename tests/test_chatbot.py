@@ -78,10 +78,11 @@ def test_get_chat_history_returns_persisted_messages(fresh_db, auth_keys):
     }
 
 
-def test_get_chat_history_unknown_conversation_is_404(fresh_db, auth_keys):
+def test_get_chat_history_empty_for_unknown_conversation(fresh_db, auth_keys):
     client, headers = _authed_client()
     response = client.get("/chat/unknown-conversation-id", headers=headers)
-    assert response.status_code == 404
+    assert response.status_code == 200
+    assert response.json() == {"history": []}
 
 
 def test_post_chat_summaries_returns_own_with_messages_only(fresh_db, auth_keys):
@@ -115,13 +116,15 @@ def test_post_chat_summaries_db_error_is_503_not_empty_list(fresh_db, auth_keys,
     browser prunes ids the server reports as empty, so [] would wipe history."""
     import app.db.store as store
 
+    from app.db.store import create_conversation, save_chat_message
+
+    create_conversation("conv-a", "u1")
+    save_chat_message("conv-a", "user", "hello")
     client, headers = _authed_client()
-    client.get("/me", headers=headers)  # user row exists before the DB "drops"
 
     def boom(*args, **kwargs):
         raise RuntimeError("connection dropped")
 
-    monkeypatch.setattr(store, "list_conversation_ids_for_user", lambda uid, limit=50: ["conv-a"])
     monkeypatch.setattr(store, "_execute", boom)
     response = client.post("/chat/summaries", headers=headers)
     assert response.status_code == 503

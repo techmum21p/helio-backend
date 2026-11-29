@@ -183,6 +183,17 @@ def _full_score_breakdown_section(named_ids: list[tuple[str, int]]) -> str:
     return "\n".join(parts)
 
 
+def _discard_report_files(report_path: str) -> None:
+    """Remove the .md copies written by save_report() when the DB save failed,
+    so a failed rebuild leaves nothing behind."""
+    from pathlib import Path
+    for path in (Path(report_path), config.KB_REPORTS / Path(report_path).name):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning(f"could not remove {path}: {e}")
+
+
 def regenerate_province_report(province: str) -> dict | None:
     """Rebuilds the province report from current `run_results` data (used when
     a lazy per-municipality refresh has made the stored report stale). Only
@@ -237,14 +248,24 @@ def regenerate_province_report(province: str) -> dict | None:
     run_id = f"regen_{uuid.uuid4().hex[:8]}"
     report_path = save_report(province, markdown, run_id)
 
+    saved = None
     try:
         db_store.create_run(run_id, province, province)
         db_store.save_report(
             run_id=run_id, province=province, municipality=None,
             markdown=markdown, file_path=report_path,
         )
+        saved = db_store.get_latest_report_for_province(province)
     except Exception as e:
         logger.error(f"report_gen.regenerate_province_report DB save failed: {e}")
+        _discard_report_files(report_path)
         raise RuntimeError(f"Report was generated but could not be saved: {e}") from e
 
-    return db_store.get_latest_report_for_province(province)
+    # db_store.create_run/save_report log and swallow their own errors, so a
+    # silent failure is only visible as "the newest row is not the one we wrote".
+    if not saved or saved.get("file_path") != report_path:
+        logger.error("report_gen.regenerate_province_report: new report row not found after save")
+        _discard_report_files(report_path)
+        raise RuntimeError("Report was generated but could not be saved to the database.")
+
+    return saved

@@ -60,6 +60,7 @@ def calls(monkeypatch):
     monkeypatch.setattr(report_gen, "save_report", lambda *a, **k: rec["file"].append(a) or "r.md")
     monkeypatch.setattr(report_gen.db_store, "create_run", lambda *a, **k: rec["create_run"].append(a))
     monkeypatch.setattr(report_gen.db_store, "save_report", lambda *a, **k: rec["db_save"].append(k))
+    monkeypatch.setattr(report_gen, "_discard_report_files", lambda path: rec.setdefault("discarded", []).append(path))
     report_jobs._jobs.clear()
     yield rec
     report_jobs._jobs.clear()
@@ -98,6 +99,23 @@ def test_db_save_failure_raises(monkeypatch, calls):
     _db_save_fails(monkeypatch)
     with pytest.raises(Exception):
         report_gen.regenerate_province_report(PROVINCE)
+
+
+def test_silently_swallowed_db_save_raises_and_discards_files(monkeypatch, calls):
+    """The real store.save_report/create_run log and swallow their own errors, so
+    the save "succeeds" but the newest row is still the old report."""
+    monkeypatch.setattr(report_gen, "client", _FakeClient(response=_Response([_Block("# New report")])))
+    with pytest.raises(RuntimeError, match="could not be saved"):
+        report_gen.regenerate_province_report(PROVINCE)
+    assert calls["discarded"] == ["r.md"]
+
+
+def test_successful_save_returns_new_row(monkeypatch, calls):
+    monkeypatch.setattr(report_gen, "client", _FakeClient(response=_Response([_Block("# New report")])))
+    new_row = {"markdown": "# New report", "file_path": "r.md", "created_at": "2026-11-29 00:00:00"}
+    monkeypatch.setattr(report_gen.db_store, "get_latest_report_for_province", lambda province: new_row)
+    assert report_gen.regenerate_province_report(PROVINCE) == new_row
+    assert "discarded" not in calls
 
 
 def _wait_finished(province, timeout=2.0):

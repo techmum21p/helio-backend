@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from app import config
 from app.db import store as db_store
 from app.routers.reports import _is_stale
+from app.services import report_jobs
 
 
 def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
@@ -41,3 +42,14 @@ def list_report_status() -> list[dict]:
             "stale": _is_stale(province, report),
         })
     return statuses
+
+
+@router.post("/provinces/{province}/report/refresh", status_code=202)
+def start_report_refresh(province: str) -> dict:
+    """Kick off a background rebuild of the province report (idempotent while running)."""
+    return report_jobs.start_refresh(province)
+
+
+@router.get("/provinces/{province}/report/refresh")
+def get_report_refresh_status(province: str) -> dict:
+    return report_jobs.get_status(province)

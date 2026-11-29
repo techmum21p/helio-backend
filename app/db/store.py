@@ -984,6 +984,44 @@ def latest_assessment_time_for_province(province: str) -> str | None:
         conn.close()
 
 
+def latest_report_times_by_province() -> dict[str, str | None]:
+    """{province: created_at of its newest report} for every province with a report,
+    in one query (the admin list would otherwise do one round trip per province)."""
+    conn = _get_conn()
+    try:
+        rows = _execute(conn,
+            "SELECT province, MAX(created_at) AS created_at FROM reports GROUP BY province",
+        ).fetchall()
+        return {r["province"]: _ts_str(r["created_at"]) for r in rows}
+    except Exception as e:
+        logger.error(f"db_store.latest_report_times_by_province failed: {e}")
+        return {}
+    finally:
+        conn.close()
+
+
+def latest_assessment_times_by_province() -> dict[str, str | None]:
+    """Bulk form of latest_assessment_time_for_province: {province: time} in one query."""
+    conn = _get_conn()
+    try:
+        rows = _execute(conn,
+            """SELECT m.province AS province, MAX(r.completed_at) AS latest
+               FROM run_results rr
+               JOIN runs r ON r.id = rr.run_id AND r.status = 'done'
+               JOIN municipalities m ON m.id = rr.municipality_id
+               JOIN geo_scores g ON g.municipality_id = rr.municipality_id
+               WHERE rr.assessment IS NOT NULL
+                 AND r.completed_at >= g.computed_at
+               GROUP BY m.province""",
+        ).fetchall()
+        return {r["province"]: _ts_str(r["latest"]) for r in rows}
+    except Exception as e:
+        logger.error(f"db_store.latest_assessment_times_by_province failed: {e}")
+        return {}
+    finally:
+        conn.close()
+
+
 def get_score_breakdown(municipality_id: int) -> dict | None:
     """Every raw and normalized input behind a municipality's geo_score, web_score,
     and final_score, plus the weights applied — for a transparent score breakdown

@@ -10,7 +10,6 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 
 from app import config
 from app.db import store as db_store
-from app.routers.reports import _is_stale
 from app.services import report_jobs
 
 
@@ -33,14 +32,19 @@ def list_report_status() -> list[dict]:
     provinces = sorted(
         {m["province"] for m in db_store.get_latest_scored_municipalities() if m.get("province")}
     )
+    reports = db_store.latest_report_times_by_province()
+    assessments = db_store.latest_assessment_times_by_province()
     statuses = []
     for province in provinces:
-        report = db_store.get_latest_report_for_province(province)
+        has_report = province in reports
+        created_at = reports.get(province)
+        latest = assessments.get(province)
+        stale = has_report and latest is not None and (created_at is None or latest > created_at)
         statuses.append({
             "province": province,
-            "available": report is not None,
-            "created_at": report.get("created_at") if report else None,
-            "stale": _is_stale(province, report),
+            "available": has_report,
+            "created_at": created_at,
+            "stale": stale,
         })
     return statuses
 

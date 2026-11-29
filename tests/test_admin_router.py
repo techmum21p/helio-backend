@@ -22,19 +22,11 @@ def stub_store(monkeypatch):
         {"name": "Isabela", "province": "Basilan"},
         {"name": "Lamitan", "province": "Basilan"},
     ]
-    reports_by_province = {
-        "Basilan": {"markdown": "# R", "file_path": "f", "created_at": "2026-11-01 00:00:00"},
-    }
+    reports = {"Basilan": "2026-11-01 00:00:00"}
     assessments = {"Basilan": "2026-11-20 00:00:00", "Zambales": "2026-11-20 00:00:00"}
     monkeypatch.setattr(admin.db_store, "get_latest_scored_municipalities", lambda: munis)
-    monkeypatch.setattr(
-        admin.db_store, "get_latest_report_for_province",
-        lambda province: reports_by_province.get(province),
-    )
-    monkeypatch.setattr(
-        admin.db_store, "latest_assessment_time_for_province",
-        lambda province: assessments.get(province),
-    )
+    monkeypatch.setattr(admin.db_store, "latest_report_times_by_province", lambda: reports)
+    monkeypatch.setattr(admin.db_store, "latest_assessment_times_by_province", lambda: assessments)
 
 
 def test_admin_404_when_token_unset(monkeypatch, client, stub_store):

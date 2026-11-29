@@ -8,7 +8,7 @@ import os
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from loguru import logger
 
 from app import config
@@ -206,7 +206,33 @@ CREATE TABLE IF NOT EXISTS web_intel_cache (
 CREATE INDEX IF NOT EXISTS idx_web_intel_expires ON web_intel_cache(expires_at);
 CREATE TABLE IF NOT EXISTS conversations (
     id         TEXT PRIMARY KEY,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    user_id    TEXT
+);
+CREATE TABLE IF NOT EXISTS users_seen (
+    user_id      TEXT PRIMARY KEY,
+    email        TEXT,
+    is_anonymous INTEGER NOT NULL DEFAULT 0,
+    first_seen   TEXT NOT NULL,
+    last_seen    TEXT NOT NULL,
+    last_ip      TEXT
+);
+CREATE TABLE IF NOT EXISTS chat_usage (
+    user_id TEXT NOT NULL,
+    day     TEXT NOT NULL,
+    count   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, day)
+);
+CREATE TABLE IF NOT EXISTS ip_usage (
+    ip    TEXT NOT NULL,
+    day   TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (ip, day)
+);
+CREATE TABLE IF NOT EXISTS visits (
+    visitor_id TEXT NOT NULL,
+    day        TEXT NOT NULL,
+    PRIMARY KEY (visitor_id, day)
 );
 CREATE TABLE IF NOT EXISTS chat_messages (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -304,7 +330,33 @@ CREATE TABLE IF NOT EXISTS web_intel_cache (
 CREATE INDEX IF NOT EXISTS idx_web_intel_expires ON web_intel_cache(expires_at);
 CREATE TABLE IF NOT EXISTS conversations (
     id         TEXT PRIMARY KEY,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    user_id    TEXT
+);
+CREATE TABLE IF NOT EXISTS users_seen (
+    user_id      TEXT PRIMARY KEY,
+    email        TEXT,
+    is_anonymous INTEGER NOT NULL DEFAULT 0,
+    first_seen   TEXT NOT NULL,
+    last_seen    TEXT NOT NULL,
+    last_ip      TEXT
+);
+CREATE TABLE IF NOT EXISTS chat_usage (
+    user_id TEXT NOT NULL,
+    day     TEXT NOT NULL,
+    count   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, day)
+);
+CREATE TABLE IF NOT EXISTS ip_usage (
+    ip    TEXT NOT NULL,
+    day   TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (ip, day)
+);
+CREATE TABLE IF NOT EXISTS visits (
+    visitor_id TEXT NOT NULL,
+    day        TEXT NOT NULL,
+    PRIMARY KEY (visitor_id, day)
 );
 CREATE TABLE IF NOT EXISTS chat_messages (
     id              SERIAL PRIMARY KEY,
@@ -385,6 +437,27 @@ def _migrate_chat_messages_schema() -> None:
         conn.close()
 
 
+def _migrate_conversations_user_id() -> None:
+    """Add conversations.user_id to pre-existing databases (both dialects,
+    idempotent). The index lives here, not in the schema scripts, because on
+    a legacy table the schema's CREATE INDEX would abort the whole script
+    before the column exists."""
+    conn = _get_conn()
+    try:
+        if _is_postgres():
+            _execute(conn, "ALTER TABLE conversations ADD COLUMN IF NOT EXISTS user_id TEXT")
+        else:
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(conversations)").fetchall()}
+            if "user_id" not in cols:
+                conn.execute("ALTER TABLE conversations ADD COLUMN user_id TEXT")
+        _execute(conn, "CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations(user_id)")
+        conn.commit()
+    except Exception as e:
+        logger.warning(f"db_store: conversations.user_id migration failed: {e}")
+    finally:
+        conn.close()
+
+
 def _migrate() -> None:
     """Incremental migrations for pre-existing local SQLite DBs (idempotent).
     Not needed for Postgres: POSTGRES_SCHEMA above is already the final shape,
@@ -415,6 +488,7 @@ def _migrate() -> None:
 try:
     _migrate_chat_messages_schema()
     _create_schema()
+    _migrate_conversations_user_id()
     _migrate()
 except Exception as e:
     logger.warning(f"db_store initialization failed: {e}")
@@ -555,20 +629,48 @@ def save_report(
         conn.close()
 
 
-def create_conversation(conversation_id: str) -> None:
+def create_conversation(conversation_id: str, user_id: str | None = None) -> None:
     if not conversation_id:
         return
     conn = _get_conn()
     try:
-        if _is_postgres():
-            _execute(conn,
-                "INSERT INTO conversations (id) VALUES (?) ON CONFLICT (id) DO NOTHING",
-                (conversation_id,))
-        else:
-            _execute(conn, "INSERT OR IGNORE INTO conversations (id) VALUES (?)", (conversation_id,))
+        _execute(conn,
+            "INSERT INTO conversations (id, user_id) VALUES (?, ?) ON CONFLICT (id) DO NOTHING",
+            (conversation_id, user_id))
         conn.commit()
     except Exception as e:
         logger.error(f"db_store.create_conversation failed: {e}")
+    finally:
+        conn.close()
+
+
+def conversation_owner(conversation_id: str) -> str | None:
+    conn = _get_conn()
+    try:
+        row = _execute(conn, "SELECT user_id FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+        return row["user_id"] if row else None
+    except Exception as e:
+        logger.error(f"db_store.conversation_owner failed: {e}")
+        return None
+    finally:
+        conn.close()
+
+
+def list_conversation_ids_for_user(user_id: str, limit: int = 50) -> list[str]:
+    """Conversation ids owned by user_id, most recently active first."""
+    conn = _get_conn()
+    try:
+        rows = _execute(conn,
+            "SELECT c.id AS id FROM conversations c WHERE c.user_id=? "
+            "ORDER BY COALESCE((SELECT MAX(m.created_at) FROM chat_messages m "
+            "WHERE m.conversation_id=c.id), c.created_at) DESC, c.created_at DESC, c.id DESC "
+            "LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
+        return [r["id"] for r in rows]
+    except Exception as e:
+        logger.error(f"db_store.list_conversation_ids_for_user failed: {e}")
+        return []
     finally:
         conn.close()
 
@@ -1103,3 +1205,165 @@ def get_score_breakdown(municipality_id: int) -> dict | None:
         }
 
     return breakdown
+
+
+# --- Usage, visits, user tracking ----------------------------------------
+
+def _today() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _cutoff_day(days: int) -> str:
+    d = datetime.strptime(_today(), "%Y-%m-%d") - timedelta(days=days)
+    return d.strftime("%Y-%m-%d")
+
+
+def touch_user(user_id: str, email: str | None, is_anonymous: bool, ip: str | None) -> None:
+    now = _now_iso()
+    anon = 1 if is_anonymous else 0
+    conn = _get_conn()
+    try:
+        _execute(conn,
+            "INSERT INTO users_seen (user_id, email, is_anonymous, first_seen, last_seen, last_ip) "
+            "VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (user_id) DO UPDATE SET email=excluded.email, "
+            "is_anonymous=excluded.is_anonymous, last_seen=excluded.last_seen, "
+            "last_ip=CASE WHEN excluded.is_anonymous=1 "
+            "THEN COALESCE(excluded.last_ip, users_seen.last_ip) ELSE users_seen.last_ip END",
+            (user_id, email, anon, now, now, ip if is_anonymous else None))
+        conn.commit()
+    except Exception as e:
+        logger.error(f"db_store.touch_user failed: {e}")
+    finally:
+        conn.close()
+
+
+def try_consume_message(user_id: str, ip: str | None, is_anonymous: bool) -> str | None:
+    """Check limits and, if allowed, count the message, on one connection in
+    one transaction. Returns None if accepted, else the limit code
+    ('guest_limit' | 'ip_limit' | 'daily_limit'); a rejection counts nothing."""
+    today = _today()
+    conn = _get_conn()
+    try:
+        if is_anonymous:
+            row = _execute(conn,
+                "SELECT COALESCE(SUM(count), 0) AS n FROM chat_usage WHERE user_id=?",
+                (user_id,)).fetchone()
+            if row["n"] >= config.GUEST_MESSAGE_LIMIT:
+                return "guest_limit"
+            if ip:
+                row = _execute(conn,
+                    "SELECT COALESCE(SUM(count), 0) AS n FROM ip_usage WHERE ip=? AND day=?",
+                    (ip, today)).fetchone()
+                if row["n"] >= config.GUEST_IP_DAILY_LIMIT:
+                    return "ip_limit"
+        else:
+            row = _execute(conn,
+                "SELECT COALESCE(SUM(count), 0) AS n FROM chat_usage WHERE user_id=? AND day=?",
+                (user_id, today)).fetchone()
+            if row["n"] >= config.USER_DAILY_LIMIT:
+                return "daily_limit"
+        _execute(conn,
+            "INSERT INTO chat_usage (user_id, day, count) VALUES (?, ?, 1) "
+            "ON CONFLICT (user_id, day) DO UPDATE SET count = chat_usage.count + 1",
+            (user_id, today))
+        if is_anonymous and ip:
+            _execute(conn,
+                "INSERT INTO ip_usage (ip, day, count) VALUES (?, ?, 1) "
+                "ON CONFLICT (ip, day) DO UPDATE SET count = ip_usage.count + 1",
+                (ip, today))
+        conn.commit()
+        return None
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def get_usage(user_id: str, is_anonymous: bool) -> int:
+    """Guest: lifetime total. Registered: today's count."""
+    conn = _get_conn()
+    try:
+        if is_anonymous:
+            row = _execute(conn,
+                "SELECT COALESCE(SUM(count), 0) AS n FROM chat_usage WHERE user_id=?",
+                (user_id,)).fetchone()
+        else:
+            row = _execute(conn,
+                "SELECT COALESCE(SUM(count), 0) AS n FROM chat_usage WHERE user_id=? AND day=?",
+                (user_id, _today())).fetchone()
+        return int(row["n"])
+    finally:
+        conn.close()
+
+
+def record_visit(visitor_id: str) -> None:
+    if not visitor_id:
+        return
+    conn = _get_conn()
+    try:
+        _execute(conn,
+            "INSERT INTO visits (visitor_id, day) VALUES (?, ?) ON CONFLICT DO NOTHING",
+            (visitor_id, _today()))
+        conn.commit()
+    except Exception as e:
+        logger.error(f"db_store.record_visit failed: {e}")
+    finally:
+        conn.close()
+
+
+def visitor_counts(days: int = 30) -> list[dict]:
+    conn = _get_conn()
+    try:
+        rows = _execute(conn,
+            "SELECT day, COUNT(*) AS visitors FROM visits WHERE day > ? "
+            "GROUP BY day ORDER BY day DESC",
+            (_cutoff_day(days),)).fetchall()
+        return [{"day": r["day"], "visitors": int(r["visitors"])} for r in rows]
+    finally:
+        conn.close()
+
+
+def list_user_usage() -> list[dict]:
+    conn = _get_conn()
+    try:
+        rows = _execute(conn,
+            "SELECT u.user_id, u.email, u.is_anonymous, u.first_seen, u.last_seen, u.last_ip, "
+            "COALESCE((SELECT SUM(count) FROM chat_usage c WHERE c.user_id=u.user_id AND c.day=?), 0) AS used_today, "
+            "COALESCE((SELECT SUM(count) FROM chat_usage c WHERE c.user_id=u.user_id), 0) AS used_total "
+            "FROM users_seen u ORDER BY u.last_seen DESC",
+            (_today(),)).fetchall()
+        return [{
+            "user_id": r["user_id"], "email": r["email"],
+            "is_anonymous": bool(r["is_anonymous"]),
+            "first_seen": r["first_seen"], "last_seen": r["last_seen"],
+            "last_ip": r["last_ip"],
+            "used_today": int(r["used_today"]), "used_total": int(r["used_total"]),
+        } for r in rows]
+    finally:
+        conn.close()
+
+
+def purge_old_records(days: int = 90) -> dict:
+    """Delete ip_usage/visits older than `days` and null the stored IP of
+    guests not seen since. Returns the number of rows affected per kind."""
+    cutoff = _cutoff_day(days)
+    conn = _get_conn()
+    try:
+        g = _execute(conn,
+            "UPDATE users_seen SET last_ip=NULL "
+            "WHERE is_anonymous=1 AND last_ip IS NOT NULL AND last_seen < ?", (cutoff,)).rowcount
+        i = _execute(conn, "DELETE FROM ip_usage WHERE day < ?", (cutoff,)).rowcount
+        v = _execute(conn, "DELETE FROM visits WHERE day < ?", (cutoff,)).rowcount
+        conn.commit()
+        return {"guest_ips": g, "ip_usage": i, "visits": v}
+    finally:
+        conn.close()

@@ -67,9 +67,14 @@ USER_DAILY_LIMIT = int(os.getenv("USER_DAILY_LIMIT") or "30")           # per re
 SUPABASE_URL = (os.getenv("SUPABASE_URL") or "").rstrip("/") or None
 
 
+def split_csv(value: str | None) -> list[str]:
+    """Comma-separated string -> list of stripped, non-empty items."""
+    return [p.strip() for p in (value or "").split(",") if p.strip()]
+
+
 def parse_admin_emails(raw: str | None) -> set[str]:
     """Comma-separated emails -> lowercased set (blanks dropped)."""
-    return {e.strip().lower() for e in (raw or "").split(",") if e.strip()}
+    return {e.lower() for e in split_csv(raw)}
 
 
 # Registered users whose verified JWT email is listed here are admins.
@@ -78,3 +83,6 @@ ADMIN_EMAILS = parse_admin_emails(os.getenv("ADMIN_EMAILS"))
 # How many reverse proxies in front of us append to X-Forwarded-For; the
 # client IP is this many entries from the right (Render = 1).
 TRUSTED_PROXY_HOPS = int(os.getenv("TRUSTED_PROXY_HOPS") or "1")
+
+# Browser origins allowed by CORS (comma-separated). Default is local dev only.
+CORS_ALLOW_ORIGINS = split_csv(os.getenv("CORS_ALLOW_ORIGINS")) or ["http://localhost:3000"]

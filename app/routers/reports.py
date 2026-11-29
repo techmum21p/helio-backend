@@ -28,11 +28,18 @@ def _stored_report(province: str) -> dict | None:
 
 def _is_stale(province: str, report: dict | None) -> bool:
     """True only if a report exists and the province's latest assessment is
-    newer than it. A missing report is "unavailable", not stale."""
+    newer than it. A missing report is "unavailable", not stale. A report with
+    no recorded created_at (unknown age) is stale once any assessment exists.
+    Never raises."""
     if report is None:
         return False
     latest_assessment = db_store.latest_assessment_time_for_province(province)
-    return latest_assessment is not None and latest_assessment > report["created_at"]
+    if latest_assessment is None:
+        return False
+    created_at = report.get("created_at")
+    if created_at is None:
+        return True
+    return latest_assessment > created_at
 
 
 @router.get("/provinces/{province}/report", response_model=ProvinceReport)

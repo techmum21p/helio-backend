@@ -55,3 +55,7 @@ WEIGHTS = {
 # Final score blend weights
 FINAL_GEO_WEIGHT = 0.70
 FINAL_WEB_WEIGHT = 0.30
+
+# Admin gate for /admin/* (report status + refresh). Unset or empty => the
+# whole admin router answers 404. Never log or print this value.
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN") or None

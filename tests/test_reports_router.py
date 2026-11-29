@@ -102,3 +102,37 @@ def test_download_returns_stored_markdown_with_filename(monkeypatch, client):
 
 def test_is_stale_helper():
     assert reports._is_stale("X", None) is False
+
+
+# --- _is_stale unit tests -------------------------------------------------
+
+
+def _patch_assessment(monkeypatch, latest_assessment):
+    monkeypatch.setattr(
+        reports.db_store, "latest_assessment_time_for_province", lambda province: latest_assessment
+    )
+
+
+def test_is_stale_false_when_no_report(monkeypatch):
+    _patch_assessment(monkeypatch, "2026-11-20 00:00:00")
+    assert reports._is_stale("Basilan", None) is False
+
+
+def test_is_stale_false_when_no_assessment_time(monkeypatch):
+    _patch_assessment(monkeypatch, None)
+    assert reports._is_stale("Basilan", dict(STORED)) is False
+
+
+def test_is_stale_true_when_assessment_newer(monkeypatch):
+    _patch_assessment(monkeypatch, "2026-11-20 00:00:00")
+    assert reports._is_stale("Basilan", dict(STORED)) is True
+
+
+def test_is_stale_false_when_assessment_older(monkeypatch):
+    _patch_assessment(monkeypatch, "2026-10-01 00:00:00")
+    assert reports._is_stale("Basilan", dict(STORED)) is False
+
+
+def test_is_stale_true_when_report_created_at_missing(monkeypatch):
+    _patch_assessment(monkeypatch, "2026-11-20 00:00:00")
+    assert reports._is_stale("Basilan", {**STORED, "created_at": None}) is True

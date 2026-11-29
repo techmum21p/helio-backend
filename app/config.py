@@ -56,10 +56,6 @@ WEIGHTS = {
 FINAL_GEO_WEIGHT = 0.70
 FINAL_WEB_WEIGHT = 0.30
 
-# Admin gate for /admin/* (report status + refresh). Unset or empty => the
-# whole admin router answers 404. Never log or print this value.
-ADMIN_TOKEN = os.getenv("ADMIN_TOKEN") or None
-
 # Chat usage limits (see docs/superpowers/specs/2026-11-29-chat-auth-gate-design.md)
 GUEST_MESSAGE_LIMIT = int(os.getenv("GUEST_MESSAGE_LIMIT") or "5")      # lifetime, per guest
 GUEST_IP_DAILY_LIMIT = int(os.getenv("GUEST_IP_DAILY_LIMIT") or "15")   # per IP per day, guests only

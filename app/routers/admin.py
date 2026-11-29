@@ -1,30 +1,28 @@
 """
-/admin/* — operator-only routes, gated by the `X-Admin-Token` header against
-the ADMIN_TOKEN env var. When ADMIN_TOKEN is unset or empty the whole router
-answers 404 (it effectively does not exist); a missing/wrong header is 401.
-The gate is a router-level dependency so every route added here inherits it.
+/admin/* — operator-only routes. Gated by the ADMIN_EMAILS allowlist: the
+caller must present a valid Supabase token for a registered (non-guest) user
+whose email is listed. Anyone else, including a missing token, gets 404, so the
+router effectively does not exist for them. The gate is a router-level
+dependency so every route added here inherits it.
 """
-import hmac
+from fastapi import APIRouter, Depends
 
-from fastapi import APIRouter, Depends, Header, HTTPException
-
-from app import config
+from app.auth import require_admin_user
 from app.db import store as db_store
 from app.services import report_jobs
 
-
-def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
-    expected = config.ADMIN_TOKEN  # read at call time (monkeypatchable)
-    if not expected:
-        raise HTTPException(status_code=404, detail="Not Found")
-    if x_admin_token is None or not hmac.compare_digest(
-        x_admin_token.encode("utf-8"), expected.encode("utf-8")
-    ):
-        raise HTTPException(status_code=401, detail="Invalid or missing admin token.")
-
-
 # include_in_schema=False keeps the operator routes out of /docs and /openapi.json.
-router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)], include_in_schema=False)
+router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin_user)], include_in_schema=False)
+
+
+@router.get("/usage")
+def usage() -> dict:
+    return {"users": db_store.list_user_usage(), "visitors": db_store.visitor_counts(30)}
+
+
+@router.post("/purge")
+def purge() -> dict:
+    return db_store.purge_old_records(90)
 
 
 @router.get("/reports")

@@ -82,7 +82,9 @@ def client_ip(request: Request) -> str | None:
     """The TRUSTED_PROXY_HOPS-th X-Forwarded-For entry from the right (entries
     further left are client-supplied and spoofable); else the socket peer."""
     hops = config.TRUSTED_PROXY_HOPS
-    header = request.headers.get("x-forwarded-for")
+    # Repeated header lines == one comma-joined value (RFC 9110 §5.3); .get()
+    # would return only the first (client-controlled) line.
+    header = ",".join(request.headers.getlist("x-forwarded-for"))
     if header and hops > 0:
         parts = [p.strip() for p in header.split(",") if p.strip()]
         if len(parts) >= hops:

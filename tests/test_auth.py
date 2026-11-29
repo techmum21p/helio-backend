@@ -151,3 +151,15 @@ def test_foreign_key_and_alg_confusion_are_401(client):
 def test_unconfigured_supabase_url_is_401(client, monkeypatch):
     monkeypatch.setattr(config, "SUPABASE_URL", None)
     _assert_401(client.get("/me", headers=_bearer(make_token())))
+
+
+def test_client_ip_joins_multiple_xff_header_lines(monkeypatch):
+    monkeypatch.setattr(config, "TRUSTED_PROXY_HOPS", 1)
+    scope = {
+        "type": "http", "method": "GET", "path": "/", "query_string": b"",
+        "headers": [(b"x-forwarded-for", b"9.9.9.9"), (b"x-forwarded-for", b"2.2.2.2")],
+        "client": ("10.0.0.1", 1234),
+    }
+    assert client_ip(Request(scope)) == "2.2.2.2"
+    monkeypatch.setattr(config, "TRUSTED_PROXY_HOPS", 2)
+    assert client_ip(Request(scope)) == "9.9.9.9"

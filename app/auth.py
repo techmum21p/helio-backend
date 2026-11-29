@@ -18,6 +18,9 @@ from app.db import store
 AUDIENCE = "authenticated"
 # Asymmetric only. PyJWT also refuses a key whose type doesn't match the alg.
 ALGORITHMS = ["ES256", "RS256"]
+# Seconds of clock skew tolerated on exp/iat/nbf, so a fresh token from a
+# slightly-ahead issuer clock isn't rejected.
+LEEWAY_SECONDS = 30
 
 _jwks_clients: dict[str, jwt.PyJWKClient] = {}
 _jwks_lock = Lock()
@@ -70,6 +73,7 @@ def decode_token(token: str) -> dict:
             algorithms=ALGORITHMS,
             audience=AUDIENCE,
             issuer=f"{base_url}/auth/v1",
+            leeway=LEEWAY_SECONDS,
             options={"require": ["exp", "sub", "aud", "iss"]},
         )
     except jwt.PyJWTError:

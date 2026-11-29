@@ -53,3 +53,36 @@ def test_preflight_allows_authorization_header_from_allowed_origin(client):
 def test_preflight_rejects_other_origin(client):
     r = _preflight(client, "https://evil.example")
     assert "access-control-allow-origin" not in r.headers
+
+
+@pytest.mark.parametrize("cors_env, database_url, expected", [
+    (None, "postgresql://x", True),
+    ("", "postgresql://x", True),
+    ("  ,  ", "postgresql://x", True),
+    ("https://helio.example", "postgresql://x", False),
+    (None, None, False),
+    (None, "", False),
+    ("https://helio.example", None, False),
+])
+def test_cors_default_warning_decision(cors_env, database_url, expected):
+    assert config.cors_default_in_production(cors_env, database_url) is expected
+
+
+def test_startup_runs_90_day_purge(store, monkeypatch):
+    from app.main import app
+    calls = []
+    monkeypatch.setattr(store, "purge_old_records", lambda days=90: calls.append(days) or {})
+    with TestClient(app) as c:
+        assert c.get("/health").status_code == 200
+    assert calls == [90]
+
+
+def test_startup_purge_failure_does_not_block_startup(store, monkeypatch):
+    from app.main import app
+
+    def boom(days=90):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(store, "purge_old_records", boom)
+    with TestClient(app) as c:
+        assert c.get("/health").status_code == 200

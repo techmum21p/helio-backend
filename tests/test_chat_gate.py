@@ -295,3 +295,29 @@ def test_upgraded_guest_keeps_conversation_and_uses_daily_limit(client, monkeypa
     assert _post(client, upgraded, conv="up", msg="after").status_code == 200
     me = client.get("/me", headers=_h(upgraded)).json()
     assert me["is_anonymous"] is False and me["limit"] == config.USER_DAILY_LIMIT
+
+
+def test_limit_rejected_first_message_leaves_no_conversation_row(client, calls, store, monkeypatch):
+    monkeypatch.setattr(config, "GUEST_MESSAGE_LIMIT", 1)
+    g = _guest("g1")
+    assert _post(client, g, conv="first").status_code == 200
+    for path in ("/chat", "/chat/stream"):
+        r = _post(client, g, conv="unclaimed", path=path)
+        assert r.status_code == 429
+        assert store.conversation_owner("unclaimed") is None
+        assert not store.conversation_exists("unclaimed")
+    # A different, un-limited user can still claim the id.
+    assert _post(client, _user("r1"), conv="unclaimed").status_code == 200
+    assert store.conversation_owner("unclaimed") == "r1"
+    assert len(calls) == 2
+
+
+def test_existing_unowned_row_is_forbidden_and_consumes_nothing(client, calls, store):
+    store.create_conversation("legacy-empty")  # NULL owner, no messages
+    tok = _user("r1")
+    r = _post(client, tok, conv="legacy-empty")
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "forbidden_conversation"
+    assert store.get_usage("r1", False) == 0
+    assert store.conversation_owner("legacy-empty") is None
+    assert calls == []

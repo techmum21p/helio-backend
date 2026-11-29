@@ -112,10 +112,10 @@ def test_touch_user_stores_ip_only_for_guests(store):
     rows = {r["user_id"]: r for r in store.list_user_usage()}
     assert rows["g"]["last_ip"] == "1.2.3.4" and rows["g"]["is_anonymous"] is True
     assert rows["u"]["last_ip"] is None and rows["u"]["email"] == "a@b.c"
-    store.touch_user("g", "g@b.c", False, "9.9.9.9")  # upgrade: ip not overwritten
+    store.touch_user("g", "g@b.c", False, "9.9.9.9")  # upgrade: guest-era ip dropped
     row = {r["user_id"]: r for r in store.list_user_usage()}["g"]
     assert row["email"] == "g@b.c" and row["is_anonymous"] is False
-    assert row["last_ip"] == "1.2.3.4"  # kept until purged by age (see purge test)
+    assert row["last_ip"] is None
 
 
 def test_list_user_usage_counts(store, monkeypatch):
@@ -145,13 +145,15 @@ def test_purge_removes_old_keeps_recent_and_nulls_guest_ip(store, monkeypatch):
     assert ips == {"oldg": None, "newg": "2.2.2.2"}
 
 
-def test_purge_nulls_old_guest_ip_of_upgraded_user(store, monkeypatch):
+def test_upgraded_user_has_no_ip_left_for_purge(store, monkeypatch):
     _day(monkeypatch, store, "2026-06-01")
-    # anonymous -> registered, then last seen long ago
+    # anonymous -> registered: the upgrade itself nulls the guest-era IP,
+    # so a later age purge has nothing left to clear for this user.
     store.touch_user("up", None, True, "1.1.1.1")
     store.touch_user("up", "a@b.c", False, "2.2.2.2")
+    assert store.list_user_usage()[0]["last_ip"] is None
     _raw("UPDATE users_seen SET last_seen='2026-01-01T00:00:00' WHERE user_id='up'")
-    assert store.purge_old_records(90)["guest_ips"] == 1
+    assert store.purge_old_records(90)["guest_ips"] == 0
     row = store.list_user_usage()[0]
     assert row["user_id"] == "up" and row["email"] == "a@b.c" and row["last_ip"] is None
 
@@ -173,3 +175,51 @@ def test_migration_adds_user_id_to_legacy_conversations(tmp_path, monkeypatch):
     uid = conn.execute("SELECT user_id FROM conversations WHERE id='old'").fetchone()[0]
     conn.close()
     assert "user_id" in cols and uid is None
+
+
+RLS_TABLES = ("users_seen", "chat_usage", "ip_usage", "visits", "conversations", "chat_messages")
+
+
+def test_postgres_rls_sql_enables_rls_on_auth_gate_tables(store):
+    for t in RLS_TABLES:
+        assert f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY;" in store.POSTGRES_RLS_SQL
+    assert set(store.POSTGRES_RLS_TABLES) == set(RLS_TABLES)
+    # The pre-existing seed tables are deliberately left alone.
+    for t in ("municipalities", "geo_scores", "runs", "run_results",
+              "web_intel_cache", "reports", "kb_docs"):
+        assert f"ALTER TABLE {t} " not in store.POSTGRES_RLS_SQL
+
+
+def test_enable_rls_runs_rls_sql_on_postgres(store, monkeypatch):
+    executed = []
+
+    class FakeCursor:
+        def execute(self, sql, params=None):
+            executed.append(sql)
+
+        def close(self):
+            pass
+
+    class FakeConn:
+        committed = False
+
+        def cursor(self):
+            return FakeCursor()
+
+        def commit(self):
+            FakeConn.committed = True
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(store, "_is_postgres", lambda: True)
+    monkeypatch.setattr(store, "_get_conn", lambda: FakeConn())
+    store._enable_rls()
+    assert executed == [store.POSTGRES_RLS_SQL] and FakeConn.committed
+
+
+def test_enable_rls_is_noop_on_sqlite_and_init_still_works(store):
+    store._enable_rls()  # must not touch SQLite (it has no RLS)
+    store.touch_user("u", "a@b.c", False, None)
+    store.create_conversation("c", "u")
+    assert store.conversation_owner("c") == "u"

@@ -458,6 +458,32 @@ def _migrate_conversations_user_id() -> None:
         conn.close()
 
 
+# Tables holding per-user data (emails, IPs, counters, chat content). RLS on,
+# with no policies: Supabase's REST API (reachable with the publishable key
+# shipped in the frontend bundle) then sees nothing, while the backend is
+# unaffected because it connects via DATABASE_URL as the table owner.
+# Postgres only; the other seed tables are deliberately left as they are.
+POSTGRES_RLS_TABLES = ("users_seen", "chat_usage", "ip_usage", "visits",
+                       "conversations", "chat_messages")
+POSTGRES_RLS_SQL = "\n".join(
+    f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY;" for t in POSTGRES_RLS_TABLES)
+
+
+def _enable_rls() -> None:
+    """Enable Row Level Security on POSTGRES_RLS_TABLES (idempotent; runs on
+    every startup so the live DB gets it). No-op on SQLite."""
+    if not _is_postgres():
+        return
+    conn = _get_conn()
+    try:
+        _executescript(conn, POSTGRES_RLS_SQL)
+        conn.commit()
+    except Exception as e:
+        logger.warning(f"db_store: enabling row level security failed: {e}")
+    finally:
+        conn.close()
+
+
 def _migrate() -> None:
     """Incremental migrations for pre-existing local SQLite DBs (idempotent).
     Not needed for Postgres: POSTGRES_SCHEMA above is already the final shape,
@@ -489,6 +515,7 @@ try:
     _migrate_chat_messages_schema()
     _create_schema()
     _migrate_conversations_user_id()
+    _enable_rls()
     _migrate()
 except Exception as e:
     logger.warning(f"db_store initialization failed: {e}")
@@ -652,6 +679,20 @@ def conversation_owner(conversation_id: str) -> str | None:
     except Exception as e:
         logger.error(f"db_store.conversation_owner failed: {e}")
         return None
+    finally:
+        conn.close()
+
+
+def conversation_exists(conversation_id: str) -> bool:
+    """Whether a conversations row exists (owned or not). Re-raises DB errors:
+    an error must not look like "free to claim"."""
+    conn = _get_conn()
+    try:
+        row = _execute(conn, "SELECT 1 AS x FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+        return row is not None
+    except Exception as e:
+        logger.error(f"db_store.conversation_exists failed: {e}")
+        raise
     finally:
         conn.close()
 
@@ -1233,8 +1274,9 @@ def touch_user(user_id: str, email: str | None, is_anonymous: bool, ip: str | No
             "VALUES (?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (user_id) DO UPDATE SET email=excluded.email, "
             "is_anonymous=excluded.is_anonymous, last_seen=excluded.last_seen, "
+            # A registered (incl. upgraded) user keeps no IP: drop the guest-era one.
             "last_ip=CASE WHEN excluded.is_anonymous=1 "
-            "THEN COALESCE(excluded.last_ip, users_seen.last_ip) ELSE users_seen.last_ip END",
+            "THEN COALESCE(excluded.last_ip, users_seen.last_ip) ELSE NULL END",
             (user_id, email, anon, now, now, ip if is_anonymous else None))
         conn.commit()
     except Exception as e:

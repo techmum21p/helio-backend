@@ -3,7 +3,7 @@ keyed by the client-generated conversation_id.
 
 Every route here requires a signed-in user (guest, registered or admin) and
 only touches conversations that user owns. Message limits are checked and
-counted in _accept(), before any LLM work — see
+counted in _accept(), before the conversation is claimed and before any LLM work — see
 docs/superpowers/specs/2026-11-29-chat-auth-gate-design.md."""
 import json
 
@@ -36,28 +36,44 @@ def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+_FORBIDDEN = {
+    "code": "forbidden_conversation",
+    "message": "This conversation belongs to someone else. Start a new chat.",
+}
+
+
 def _accept(user: CurrentUser, conversation_id: str) -> None:
-    """Claim/verify ownership of the conversation, then check and count the
-    message against the caller's limits (admins are exempt). Raises
-    HTTPException 403/429/503; returns only if the turn may proceed."""
+    """Verify the conversation is the caller's or unclaimed, check and count
+    the message against the caller's limits (admins are exempt), and only
+    then claim the row — so a limit-rejected request leaves no row behind.
+    Raises HTTPException 403/429/503; returns only if the turn may proceed."""
+    try:
+        owner = store.conversation_owner(conversation_id)
+        if owner != user.user_id and (owner is not None or store.conversation_exists(conversation_id)):
+            # Someone else's, or a legacy row with no owner.
+            raise HTTPException(status_code=403, detail=_FORBIDDEN)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"chat: ownership check failed: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=503, detail="Chat is temporarily unavailable")
+    if not user.is_admin:
+        try:
+            code = store.try_consume_message(user.user_id, user.ip, user.is_anonymous)
+        except Exception as e:
+            logger.error(f"chat: usage check failed: {type(e).__name__}: {e}")
+            raise HTTPException(status_code=503, detail="Chat is temporarily unavailable")
+        if code is not None:
+            raise HTTPException(status_code=429, detail={
+                "code": code,
+                "message": _LIMIT_MESSAGES.get(code, "Message limit reached."),
+            })
+    # Atomic claim (INSERT ... ON CONFLICT DO NOTHING), then re-read: if another
+    # user claimed the id between the check above and here, this is a 403 (the
+    # message was already counted in that rare race).
     store.create_conversation(conversation_id, user.user_id)
     if store.conversation_owner(conversation_id) != user.user_id:
-        raise HTTPException(status_code=403, detail={
-            "code": "forbidden_conversation",
-            "message": "This conversation belongs to someone else. Start a new chat.",
-        })
-    if user.is_admin:
-        return
-    try:
-        code = store.try_consume_message(user.user_id, user.ip, user.is_anonymous)
-    except Exception as e:
-        logger.error(f"chat: usage check failed: {type(e).__name__}: {e}")
-        raise HTTPException(status_code=503, detail="Chat is temporarily unavailable")
-    if code is not None:
-        raise HTTPException(status_code=429, detail={
-            "code": code,
-            "message": _LIMIT_MESSAGES.get(code, "Message limit reached."),
-        })
+        raise HTTPException(status_code=403, detail=_FORBIDDEN)
 
 
 @router.post("/chat", response_model=ChatResponse)

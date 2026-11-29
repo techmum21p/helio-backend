@@ -86,3 +86,10 @@ TRUSTED_PROXY_HOPS = int(os.getenv("TRUSTED_PROXY_HOPS") or "1")
 
 # Browser origins allowed by CORS (comma-separated). Default is local dev only.
 CORS_ALLOW_ORIGINS = split_csv(os.getenv("CORS_ALLOW_ORIGINS")) or ["http://localhost:3000"]
+
+
+def cors_default_in_production(cors_env: str | None, database_url: str | None) -> bool:
+    """True when CORS_ALLOW_ORIGINS is unset/blank (localhost default in use)
+    while DATABASE_URL is set, i.e. a production-like deploy that a deployed
+    frontend can't reach from the browser."""
+    return not split_csv(cors_env) and bool(database_url)

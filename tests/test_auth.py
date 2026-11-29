@@ -63,6 +63,16 @@ def test_expired_token_is_401(client):
     _assert_401(client.get("/me", headers=_bearer(make_token(expired=True))))
 
 
+def test_small_clock_skew_is_tolerated(client):
+    # iat a few seconds in our future (issuer clock ahead) must still verify
+    r = client.get("/me", headers=_bearer(make_token(iat_offset=10)))
+    assert r.status_code == 200
+
+
+def test_large_clock_skew_is_401(client):
+    _assert_401(client.get("/me", headers=_bearer(make_token(iat_offset=120))))
+
+
 def test_wrong_audience_is_401(client):
     _assert_401(client.get("/me", headers=_bearer(make_token(aud="anon"))))
 

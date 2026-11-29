@@ -16,14 +16,15 @@ PRIVATE_KEY = ec.generate_private_key(ec.SECP256R1())
 PUBLIC_KEY = PRIVATE_KEY.public_key()
 
 
-def make_token(sub="u1", email=None, anonymous=False, expired=False, aud="authenticated") -> str:
+def make_token(sub="u1", email=None, anonymous=False, expired=False, aud="authenticated",
+               iat_offset=-60) -> str:
     now = int(time.time())
     claims = {
         "sub": sub,
         "aud": aud,
         "iss": TEST_ISSUER,
-        "iat": now - 60,
-        "exp": now - 30 if expired else now + 3600,
+        "iat": now + iat_offset,
+        "exp": now - 120 if expired else now + 3600,
         "role": "authenticated",
         "is_anonymous": anonymous,
     }

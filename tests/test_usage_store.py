@@ -136,13 +136,32 @@ def test_purge_removes_old_keeps_recent_and_nulls_guest_ip(store, monkeypatch):
     _raw("INSERT INTO visits (visitor_id, day) VALUES ('new', '2026-05-30')")
     _raw("INSERT INTO users_seen VALUES ('oldg', NULL, 1, '2026-01-01T00:00:00', '2026-01-01T00:00:00', '1.1.1.1')")
     _raw("INSERT INTO users_seen VALUES ('newg', NULL, 1, '2026-05-30T00:00:00', '2026-05-30T00:00:00', '2.2.2.2')")
-    assert store.purge_old_records(90) == {"guest_ips": 1, "ip_usage": 1, "visits": 1}
+    assert store.purge_old_records(90) == {
+        "guest_ips": 1, "ip_usage": 1, "visits": 1, "chat_messages": 0, "conversations": 0,
+    }
     conn = sqlite3.connect(str(config.HELIO_DB))
     assert [r[0] for r in conn.execute("SELECT ip FROM ip_usage")] == ["2.2.2.2"]
     assert [r[0] for r in conn.execute("SELECT visitor_id FROM visits")] == ["new"]
     ips = dict(conn.execute("SELECT user_id, last_ip FROM users_seen").fetchall())
     conn.close()
     assert ips == {"oldg": None, "newg": "2.2.2.2"}
+
+
+def test_purge_removes_old_chat_keeps_recent_and_active(store, monkeypatch):
+    _day(monkeypatch, store, "2026-06-01")
+    for cid in ("old", "mixed", "new"):
+        _raw(f"INSERT INTO conversations (id, created_at, user_id) VALUES ('{cid}', '2026-01-01 10:00:00', 'u')")
+    _raw("INSERT INTO conversations (id, created_at, user_id) VALUES ('empty_new', '2026-05-30 10:00:00', 'u')")
+    _raw("INSERT INTO chat_messages (conversation_id, role, content, created_at) VALUES ('old', 'user', 'a', '2026-01-01 10:00:00')")
+    _raw("INSERT INTO chat_messages (conversation_id, role, content, created_at) VALUES ('mixed', 'user', 'b', '2026-01-01 10:00:00')")
+    _raw("INSERT INTO chat_messages (conversation_id, role, content, created_at) VALUES ('mixed', 'user', 'c', '2026-05-30 10:00:00')")
+    _raw("INSERT INTO chat_messages (conversation_id, role, content, created_at) VALUES ('new', 'user', 'd', '2026-05-30 10:00:00')")
+    result = store.purge_old_records(90)
+    assert result["chat_messages"] == 2 and result["conversations"] == 1
+    conn = sqlite3.connect(str(config.HELIO_DB))
+    assert sorted(r[0] for r in conn.execute("SELECT id FROM conversations")) == ["empty_new", "mixed", "new"]
+    assert sorted(r[0] for r in conn.execute("SELECT content FROM chat_messages")) == ["c", "d"]
+    conn.close()
 
 
 def test_upgraded_user_has_no_ip_left_for_purge(store, monkeypatch):

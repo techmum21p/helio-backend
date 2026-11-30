@@ -79,11 +79,11 @@ def test_purge_endpoint_returns_counts(monkeypatch, client):
     seen = []
     def fake_purge(days):
         seen.append(days)
-        return {"guest_ips": 1, "ip_usage": 2, "visits": 3}
+        return {"guest_ips": 1, "ip_usage": 2, "visits": 3, "chat_messages": 4, "conversations": 5}
     monkeypatch.setattr(admin.db_store, "purge_old_records", fake_purge)
     r = client.post("/admin/purge", headers=_admin_headers())
     assert r.status_code == 200
-    assert set(r.json()) == {"guest_ips", "ip_usage", "visits"}
+    assert set(r.json()) == {"guest_ips", "ip_usage", "visits", "chat_messages", "conversations"}
     assert seen == [90]
 
 

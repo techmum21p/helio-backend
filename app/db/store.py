@@ -1396,7 +1396,8 @@ def list_user_usage() -> list[dict]:
 
 
 def purge_old_records(days: int = 90) -> dict:
-    """Delete ip_usage/visits older than `days` and null any stored (guest-era) IP
+    """Delete ip_usage/visits/chat messages older than `days`, conversations left
+    with no messages and older than `days`, and null any stored (guest-era) IP
     of users not seen since. Returns the number of rows affected per kind."""
     cutoff = _cutoff_day(days)
     conn = _get_conn()
@@ -1406,7 +1407,12 @@ def purge_old_records(days: int = 90) -> dict:
             "WHERE last_ip IS NOT NULL AND last_seen < ?", (cutoff,)).rowcount
         i = _execute(conn, "DELETE FROM ip_usage WHERE day < ?", (cutoff,)).rowcount
         v = _execute(conn, "DELETE FROM visits WHERE day < ?", (cutoff,)).rowcount
+        m = _execute(conn, "DELETE FROM chat_messages WHERE created_at < ?", (cutoff,)).rowcount
+        c = _execute(conn,
+            "DELETE FROM conversations WHERE created_at < ? "
+            "AND NOT EXISTS (SELECT 1 FROM chat_messages "
+            "WHERE chat_messages.conversation_id = conversations.id)", (cutoff,)).rowcount
         conn.commit()
-        return {"guest_ips": g, "ip_usage": i, "visits": v}
+        return {"guest_ips": g, "ip_usage": i, "visits": v, "chat_messages": m, "conversations": c}
     finally:
         conn.close()

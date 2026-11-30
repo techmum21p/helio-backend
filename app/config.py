@@ -56,6 +56,40 @@ WEIGHTS = {
 FINAL_GEO_WEIGHT = 0.70
 FINAL_WEB_WEIGHT = 0.30
 
-# Admin gate for /admin/* (report status + refresh). Unset or empty => the
-# whole admin router answers 404. Never log or print this value.
-ADMIN_TOKEN = os.getenv("ADMIN_TOKEN") or None
+# Chat usage limits (see docs/superpowers/specs/2026-11-29-chat-auth-gate-design.md)
+GUEST_MESSAGE_LIMIT = int(os.getenv("GUEST_MESSAGE_LIMIT") or "5")      # lifetime, per guest
+GUEST_IP_DAILY_LIMIT = int(os.getenv("GUEST_IP_DAILY_LIMIT") or "15")   # per IP per day, guests only
+USER_DAILY_LIMIT = int(os.getenv("USER_DAILY_LIMIT") or "30")           # per registered user per day
+
+# Supabase Auth (see docs/superpowers/specs/2026-11-29-chat-auth-gate-design.md).
+# Tokens are verified against {SUPABASE_URL}/auth/v1/.well-known/jwks.json.
+# Unset => every gated route answers 401 (no dev bypass).
+SUPABASE_URL = (os.getenv("SUPABASE_URL") or "").rstrip("/") or None
+
+
+def split_csv(value: str | None) -> list[str]:
+    """Comma-separated string -> list of stripped, non-empty items."""
+    return [p.strip() for p in (value or "").split(",") if p.strip()]
+
+
+def parse_admin_emails(raw: str | None) -> set[str]:
+    """Comma-separated emails -> lowercased set (blanks dropped)."""
+    return {e.lower() for e in split_csv(raw)}
+
+
+# Registered users whose verified JWT email is listed here are admins.
+ADMIN_EMAILS = parse_admin_emails(os.getenv("ADMIN_EMAILS"))
+
+# How many reverse proxies in front of us append to X-Forwarded-For; the
+# client IP is this many entries from the right (Render = 1).
+TRUSTED_PROXY_HOPS = int(os.getenv("TRUSTED_PROXY_HOPS") or "1")
+
+# Browser origins allowed by CORS (comma-separated). Default is local dev only.
+CORS_ALLOW_ORIGINS = split_csv(os.getenv("CORS_ALLOW_ORIGINS")) or ["http://localhost:3000"]
+
+
+def cors_default_in_production(cors_env: str | None, database_url: str | None) -> bool:
+    """True when CORS_ALLOW_ORIGINS is unset/blank (localhost default in use)
+    while DATABASE_URL is set, i.e. a production-like deploy that a deployed
+    frontend can't reach from the browser."""
+    return not split_csv(cors_env) and bool(database_url)

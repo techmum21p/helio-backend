@@ -9,6 +9,9 @@ anthropic>=0.40.0
 # Database (Postgres in production via DATABASE_URL; SQLite fallback for local dev)
 psycopg2-binary>=2.9.9
 
+# Auth (Supabase JWT verification via JWKS; [crypto] for ES256/RS256)
+PyJWT[crypto]>=2.8
+
 # Utils
 python-dotenv>=1.0.0
 loguru>=0.7.0

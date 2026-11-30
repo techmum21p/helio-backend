@@ -50,17 +50,24 @@ def test_chat_includes_prior_turns_in_agent_loop_input(fresh_db):
     assert sent_messages[2] == {"role": "user", "content": "new question"}
 
 
-def test_get_chat_history_returns_persisted_messages(fresh_db):
-    from app.db.store import create_conversation, save_chat_message
+def _authed_client(sub="u1"):
+    """TestClient + Bearer headers for a registered user (needs auth_keys)."""
     from fastapi.testclient import TestClient
     from app.main import app
+    from tests.auth_helpers import make_token
 
-    create_conversation("conv-history-test")
+    return TestClient(app), {"Authorization": f"Bearer {make_token(sub=sub, email=f'{sub}@example.com')}"}
+
+
+def test_get_chat_history_returns_persisted_messages(fresh_db, auth_keys):
+    from app.db.store import create_conversation, save_chat_message
+
+    create_conversation("conv-history-test", "u1")
     save_chat_message("conv-history-test", "user", "hello")
     save_chat_message("conv-history-test", "assistant", "hi there")
 
-    client = TestClient(app)
-    response = client.get("/chat/conv-history-test")
+    client, headers = _authed_client()
+    response = client.get("/chat/conv-history-test", headers=headers)
 
     assert response.status_code == 200
     assert response.json() == {
@@ -71,28 +78,23 @@ def test_get_chat_history_returns_persisted_messages(fresh_db):
     }
 
 
-def test_get_chat_history_empty_for_unknown_conversation(fresh_db):
-    from fastapi.testclient import TestClient
-    from app.main import app
-
-    client = TestClient(app)
-    response = client.get("/chat/unknown-conversation-id")
-
+def test_get_chat_history_empty_for_unknown_conversation(fresh_db, auth_keys):
+    client, headers = _authed_client()
+    response = client.get("/chat/unknown-conversation-id", headers=headers)
     assert response.status_code == 200
     assert response.json() == {"history": []}
 
 
-def test_post_chat_summaries_returns_known_and_drops_unknown(fresh_db):
+def test_post_chat_summaries_returns_own_with_messages_only(fresh_db, auth_keys):
     from app.db.store import create_conversation, save_chat_message
-    from fastapi.testclient import TestClient
-    from app.main import app
 
-    create_conversation("conv-a")
+    create_conversation("conv-a", "u1")
     save_chat_message("conv-a", "user", "hello there")
     save_chat_message("conv-a", "assistant", "hi")
+    create_conversation("empty", "u1")  # no messages: omitted
 
-    client = TestClient(app)
-    response = client.post("/chat/summaries", json={"conversation_ids": ["conv-a", "ghost"]})
+    client, headers = _authed_client()
+    response = client.post("/chat/summaries", headers=headers)
 
     assert response.status_code == 200
     conversations = response.json()["conversations"]
@@ -102,71 +104,29 @@ def test_post_chat_summaries_returns_known_and_drops_unknown(fresh_db):
     assert isinstance(conversations[0]["last_message_at"], str)
 
 
-def test_post_chat_summaries_empty_list_returns_empty(fresh_db):
-    from fastapi.testclient import TestClient
-    from app.main import app
-
-    response = TestClient(app).post("/chat/summaries", json={"conversation_ids": []})
+def test_post_chat_summaries_none_returns_empty(fresh_db, auth_keys):
+    client, headers = _authed_client()
+    response = client.post("/chat/summaries", headers=headers)
     assert response.status_code == 200
     assert response.json() == {"conversations": []}
 
 
-def test_post_chat_summaries_accepts_50_ids_and_rejects_51(fresh_db):
-    from fastapi.testclient import TestClient
-    from app.main import app
-
-    client = TestClient(app)
-    ok = client.post("/chat/summaries", json={"conversation_ids": [f"id-{i}" for i in range(50)]})
-    too_many = client.post("/chat/summaries", json={"conversation_ids": [f"id-{i}" for i in range(51)]})
-    assert ok.status_code == 200
-    assert too_many.status_code == 422
-
-
-def test_post_chat_summaries_rejects_malformed_body(fresh_db):
-    from fastapi.testclient import TestClient
-    from app.main import app
-
-    client = TestClient(app)
-    assert client.post("/chat/summaries", json={}).status_code == 422
-    assert client.post("/chat/summaries", json={"conversation_ids": "not-a-list"}).status_code == 422
-
-
-def test_post_chat_summaries_very_long_id_is_a_miss_not_an_error(fresh_db):
-    from fastapi.testclient import TestClient
-    from app.main import app
-
-    response = TestClient(app).post("/chat/summaries", json={"conversation_ids": ["x" * 10_000]})
-    assert response.status_code == 200
-    assert response.json() == {"conversations": []}
-
-
-def test_post_chat_summaries_duplicate_and_blank_ids_yield_one_result(fresh_db):
-    from app.db.store import create_conversation, save_chat_message
-    from fastapi.testclient import TestClient
-    from app.main import app
-
-    create_conversation("dup")
-    save_chat_message("dup", "user", "question")
-
-    response = TestClient(app).post(
-        "/chat/summaries", json={"conversation_ids": ["dup", "dup", "", "dup"]}
-    )
-    assert response.status_code == 200
-    assert [c["conversation_id"] for c in response.json()["conversations"]] == ["dup"]
-
-
-def test_post_chat_summaries_db_error_is_503_not_empty_list(fresh_db, monkeypatch):
+def test_post_chat_summaries_db_error_is_503_not_empty_list(fresh_db, auth_keys, monkeypatch):
     """A mid-query DB error must not look like "no such conversations": the
     browser prunes ids the server reports as empty, so [] would wipe history."""
-    from fastapi.testclient import TestClient
-    from app.main import app
     import app.db.store as store
+
+    from app.db.store import create_conversation, save_chat_message
+
+    create_conversation("conv-a", "u1")
+    save_chat_message("conv-a", "user", "hello")
+    client, headers = _authed_client()
 
     def boom(*args, **kwargs):
         raise RuntimeError("connection dropped")
 
     monkeypatch.setattr(store, "_execute", boom)
-    response = TestClient(app).post("/chat/summaries", json={"conversation_ids": ["conv-a"]})
+    response = client.post("/chat/summaries", headers=headers)
     assert response.status_code == 503
 
 
@@ -338,13 +298,12 @@ def _parse_sse(body: str):
     return out
 
 
-def test_post_chat_stream_emits_sse_events_and_headers(fresh_db):
-    from fastapi.testclient import TestClient
-    from app.main import app
+def test_post_chat_stream_emits_sse_events_and_headers(fresh_db, auth_keys):
     from app.services import chatbot
+    client, headers = _authed_client()
     fake = _events(("status", "search_kb"), ("delta", "Hi"), ("final", "Hi"))
     with patch.object(chatbot, "_agent_events", fake):
-        r = TestClient(app).post("/chat/stream", json={"message": "hello", "conversation_id": "s1"})
+        r = client.post("/chat/stream", json={"message": "hello", "conversation_id": "s1"}, headers=headers)
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/event-stream")
     assert r.headers["cache-control"] == "no-cache"
@@ -356,28 +315,25 @@ def test_post_chat_stream_emits_sse_events_and_headers(fresh_db):
     assert events[-1][1]["history"][-1] == {"role": "assistant", "content": "Hi"}
 
 
-def test_post_chat_stream_error_event(fresh_db):
-    from fastapi.testclient import TestClient
-    from app.main import app
+def test_post_chat_stream_error_event(fresh_db, auth_keys):
     from app.services import chatbot
+    client, headers = _authed_client()
     with patch.object(chatbot, "_agent_events", _events(RuntimeError("x"))), \
          patch.object(chatbot, "_toolless_fallback", side_effect=RuntimeError("y")):
-        r = TestClient(app).post("/chat/stream", json={"message": "q", "conversation_id": "s2"})
+        r = client.post("/chat/stream", json={"message": "q", "conversation_id": "s2"}, headers=headers)
     events = _parse_sse(r.text)
     assert events[-1][0] == "error" and "y" in events[-1][1]["message"]
 
 
-def test_post_chat_stream_rejects_bad_body(fresh_db):
-    from fastapi.testclient import TestClient
-    from app.main import app
-    assert TestClient(app).post("/chat/stream", json={"message": "x"}).status_code == 422
+def test_post_chat_stream_rejects_bad_body(fresh_db, auth_keys):
+    client, headers = _authed_client()
+    assert client.post("/chat/stream", json={"message": "x"}, headers=headers).status_code == 422
 
 
-def test_post_chat_still_returns_same_shape(fresh_db):
-    from fastapi.testclient import TestClient
-    from app.main import app
+def test_post_chat_still_returns_same_shape(fresh_db, auth_keys):
     from app.services import chatbot
+    client, headers = _authed_client()
     with patch.object(chatbot, "_agent_loop", return_value="plain"):
-        r = TestClient(app).post("/chat", json={"message": "q", "conversation_id": "s3"})
+        r = client.post("/chat", json={"message": "q", "conversation_id": "s3"}, headers=headers)
     assert r.json()["reply"] == "plain"
     assert r.json()["history"][-1] == {"role": "assistant", "content": "plain"}
